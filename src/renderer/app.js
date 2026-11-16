@@ -1052,6 +1052,7 @@ function mostrarVideo(arquivo) {
   v.src = urlArquivo(arquivo) + '?t=' + Date.now();
   $('#player-vazio').hidden = true;
   if (TL.ativa()) TL.verRender();
+  else if (HFP.ativa()) HFP.ver('render');
 }
 
 function definirTrabalhando(sim) {
@@ -1088,6 +1089,7 @@ async function abrirProjeto(id) {
   preencherResolucoes(p);
   renderListaRenders(p);
   if (p.timeline) await TL.abrir(p);
+  else HFP.abrir(p);
   definirTrabalhando(estado.trabalhando.has(id));
   progresso(0, estado.naFila.has(id) ? 'Na fila: aguardando os vídeos anteriores' : estado.trabalhando.has(id) ? 'Claude trabalhando…' : 'Pronto');
   carregarProjetos();
@@ -1231,6 +1233,7 @@ api.aoAgente(async (e) => {
       definirTrabalhando(false);
       if (!$('#prog-txt').textContent.startsWith('Render')) progresso(0, 'Pronto');
       await TL.recarregar();
+      HFP.recarregar();
       break;
     case 'render':
       if (e.etapa && !estado.lote) progresso(e.progresso, `${e.etapa} — ${Math.round((e.progresso ?? 0) * 100)}%`);

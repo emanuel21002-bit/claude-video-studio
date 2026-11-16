@@ -28,6 +28,7 @@ import { rodar } from './proc.mjs';
 import { abrirNoFilmcraft, trazerDoFilmcraft, filmcraftDisponivel } from './filmcraft.mjs';
 import { encoderGpu, infoVideo, transcodificar } from './transcodificar.mjs';
 import { codificadoresDisponiveis } from './codificadores.mjs';
+import { abrirPreviaHf, fecharPreviaHf } from './hfprevia.mjs';
 import { lerTimeline, gravarTimeline, gerarLegendas, resumoLegendas, prepararPrevia, midiaDoArquivo, gerarProxyDe, importarParaProjeto, congelarQuadro } from './timeline.mjs';
 import { salvarQuadro } from './ferramentas.mjs';
 
@@ -561,6 +562,8 @@ ipcMain.handle('timeline:salvar', (_e, { id, timeline }) => {
   if (gravarTimeline(id, timeline)) agendarSegundoPlano(id, (l) => enviar('log', l));
 });
 ipcMain.handle('timeline:previa', (_e, id) => prepararPrevia(id));
+ipcMain.handle('hfprevia:abrir', (_e, id) => abrirPreviaHf(id, (qual) => enviar('hfprevia:mudou', { id: qual })));
+ipcMain.handle('hfprevia:fechar', () => fecharPreviaHf());
 ipcMain.handle('timeline:midia', (_e, { id, arquivo, extras }) => midiaDoArquivo(id, arquivo, { extras }));
 ipcMain.handle('timeline:proxy', (_e, { id, arquivo }) => gerarProxyDe(id, arquivo).catch(() => null));
 ipcMain.handle('timeline:congelar', (_e, { id, arquivo, segundo }) => congelarQuadro(id, arquivo, segundo));
@@ -815,3 +818,4 @@ app.whenReady().then(async () => {
 
 ipcMain.handle('premiere:instalar', () => instalarPainelPremiere(path.join(app.getAppPath(), 'src', 'premiere-cep')));
 app.on('window-all-closed', () => app.quit());
+app.on('will-quit', () => fecharPreviaHf());

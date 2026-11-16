@@ -1000,8 +1000,7 @@ body.movendo-itens, body.movendo-itens * { cursor: grabbing !important; }
 .sub-tocar { width: 32px; padding: 4px 0; }
 .sub-dica { color: var(--fraco); font-size: 11px; }
 
-/* ==========================================================================
-   Decupar áudios: narrações à esquerda, ajustes em grupos à direita, ações num rodapé fixo.
+/* ===================================================================   Decupar áudios: narrações à esquerda, ajustes em grupos à direita, ações num rodapé fixo.
    ========================================================================== */
 .vista.decupar { text-align: left; padding-bottom: 0; }
 .decupar .dc-cab { margin-bottom: 18px; }
@@ -1404,3 +1403,8 @@ body.arrastando-valor, body.arrastando-valor * { cursor: ew-resize !important; u
 .tl-aninhada-seta { color: var(--fraco); font-size: 12px; }
 .tl-aninhada-fechar { margin-left: 4px; padding: 0 7px; font-size: 13px; line-height: 18px; background: transparent; border: none; color: var(--fraco); }
 .tl-aninhada-fechar:hover:not(:disabled) { color: var(--texto); background: #333; }
+=======
+/* Prévia ao vivo do HyperFrames: o player ocupa a área e encaixa o quadro sozinho. */
+.hfp-caixa { position: absolute; inset: 0; background: #000; }
+.hfp-caixa hyperframes-player { display: block; width: 100%; height: 100%; }
+.hfp-aviso { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 20px; text-align: center; color: var(--fraco); }
