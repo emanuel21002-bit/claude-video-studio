@@ -14,6 +14,7 @@ import { infoVideo } from './transcodificar.mjs';
 import { entradaDoRender } from './pacote-remotion.mjs';
 import { graficosDaParte, CAMADAS_MESCLA } from './exportar-ffmpeg.mjs';
 import { achatarAninhadas, aplicarSolo } from './aninhada-nucleo.mjs';
+import { quadrosDaCamada } from './camada-quadros.mjs';
 
 // Ponte com o Filmcraft (editor nativo, à parte). O app gera um projeto a partir de timeline.json,
 // o usuário edita e salva lá, e "Trazer de volta" lê o que foi salvo.
@@ -141,7 +142,14 @@ export async function renderizarCamada(id, t, onLinha, { parte = 'frente', inter
     if (!n.endsWith('.mov')) fs.rmSync(path.join(pasta(id), n + '.mov'), { force: true });
   }
   const props = path.join(pasta(id), 'camada-props.json');
-  fs.writeFileSync(props, JSON.stringify({ timeline: soGraficos }));
+  // Só os quadros que mudam vão para o Chrome; os repetidos são ligados a eles no fim (ver camada-quadros.mjs).
+  const q0 = Math.round(de * t.fps);
+  const q1 = Math.max(q0, Math.ceil(fim * t.fps) - 1);
+  // MOVAI_CAMADA_INTEIRA=1 desenha todos os quadros, como antes (para comparar e para diagnóstico).
+  const { lista, indice } = process.env.MOVAI_CAMADA_INTEIRA === '1'
+    ? { lista: Array.from({ length: q1 - q0 + 1 }, (_, k) => q0 + k), indice: Array.from({ length: q1 - q0 + 1 }, (_, k) => k) }
+    : quadrosDaCamada(soGraficos, q0, q1);
+  fs.writeFileSync(props, JSON.stringify({ timeline: soGraficos, quadros: lista }));
   onLinha?.(NOME_PARTE[parte] ? `Renderizando ${NOME_PARTE[parte]} para o Filmcraft…` : 'Renderizando textos, legendas e efeitos para o Filmcraft…');
   const s = carregar();
   const { ws } = dirs();
@@ -158,14 +166,27 @@ export async function renderizarCamada(id, t, onLinha, { parte = 'frente', inter
       path.join(ws, 'node_modules', '@remotion', 'cli', 'remotion-cli.js'), 'render',
       ent.entrada, 'Main', parcial,
       ...ent.publicDir, `--props=${props}`, `--concurrency=${paraleloCamada()}`, '--timeout=120000',
-      '--sequence', '--image-format=png', '--gl=angle',
-      `--frames=${Math.round(de * t.fps)}-${Math.max(Math.round(de * t.fps), Math.ceil(fim * t.fps) - 1)}`,
+      '--sequence', '--image-format=png', '--gl=angle', `--frames=0-${lista.length - 1}`,
     ], { cwd: ws, env: { TEMP: tmp, TMP: tmp }, sinal, baixa });
-    // O Remotion numera pelo quadro da composição, com zeros conforme o total: renomeia para q000000.png… em ordem.
+    // O Remotion numera pela posição na lista, com zeros conforme o total. Cada quadro da camada (q000000.png…) vira um
+    // link para o desenhado que vale para ele: sem cópia, sem disco a mais.
     const pngs = fs.readdirSync(parcial).filter((n) => n.endsWith('.png'))
       .sort((a, b) => Number(a.match(/(\d+)\.png$/)[1]) - Number(b.match(/(\d+)\.png$/)[1]));
-    if (!pngs.length) throw new Error('O Remotion não gerou os quadros da camada.');
-    pngs.forEach((n, k) => fs.renameSync(path.join(parcial, n), path.join(parcial, `q${String(k).padStart(6, '0')}.png`)));
+    if (pngs.length !== lista.length) throw new Error(`O Remotion gerou ${pngs.length} de ${lista.length} quadros da camada.`);
+    const desenhados = pngs.map((n, k) => {
+      const d = path.join(parcial, `d${String(k).padStart(6, '0')}.png`);
+      fs.renameSync(path.join(parcial, n), d);
+      return d;
+    });
+    indice.forEach((k, f) => {
+      const q = path.join(parcial, `q${String(f).padStart(6, '0')}.png`);
+      try {
+        fs.linkSync(desenhados[k], q);
+      } catch {
+        fs.copyFileSync(desenhados[k], q);
+      }
+    });
+    onLinha?.(`Camada: ${lista.length} de ${indice.length} quadros desenhados; os outros eram repetidos.`);
     fs.writeFileSync(path.join(parcial, '.pronta'), '');
     fs.rmSync(saida, { recursive: true, force: true });
     fs.renameSync(parcial, saida);
