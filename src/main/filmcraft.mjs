@@ -15,6 +15,7 @@ import { entradaDoRender } from './pacote-remotion.mjs';
 import { graficosDaParte, CAMADAS_MESCLA } from './exportar-ffmpeg.mjs';
 import { achatarAninhadas, aplicarSolo } from './aninhada-nucleo.mjs';
 import { quadrosDaCamada } from './camada-quadros.mjs';
+import { renderizarCamadaMotor } from './motor-camada.mjs';
 
 // Ponte com o Filmcraft (editor nativo, à parte). O app gera um projeto a partir de timeline.json,
 // o usuário edita e salva lá, e "Trazer de volta" lê o que foi salvo.
@@ -63,15 +64,17 @@ export function hashDaCamada(id, soGraficos) {
 // `de`: quem usa desconta `inicio` do tempo.
 // mov: o Filmcraft e o Premiere recebem a camada como vídeo (ProRes 4444 com transparência); o export rápido lê a
 // sequência de PNG direto (ver renderizarCamada).
-export async function renderizarCamadas(id, t, onLinha, { intervalo = null, sinal, baixa = false, mov = false } = {}) {
+// motor: o export rápido aceita a camada do motor próprio (motor-camada.mjs); o Filmcraft e o Premiere (mov) não.
+export async function renderizarCamadas(id, t, onLinha, { intervalo = null, sinal, baixa = false, mov = false, motor = false } = {}) {
   const pronta = async (c) => (c && mov ? camadaEmVideo(c, { sinal, baixa, onLinha }) : c);
-  const fundo = await pronta(await renderizarCamada(id, t, onLinha, { parte: 'fundo', intervalo, sinal, baixa }));
+  const usarMotor = motor && !mov;
+  const fundo = await pronta(await renderizarCamada(id, t, onLinha, { parte: 'fundo', intervalo, sinal, baixa, motor: usarMotor }));
   const mescla = [];
   for (const [parte, { modo }] of Object.entries(CAMADAS_MESCLA)) {
-    const c = await pronta(await renderizarCamada(id, t, onLinha, { parte, intervalo, sinal, baixa }));
+    const c = await pronta(await renderizarCamada(id, t, onLinha, { parte, intervalo, sinal, baixa, motor: usarMotor }));
     if (c) mescla.push({ ...c, modo });
   }
-  const frente = await pronta(await renderizarCamada(id, t, onLinha, { parte: 'frente', intervalo, sinal, baixa }));
+  const frente = await pronta(await renderizarCamada(id, t, onLinha, { parte: 'frente', intervalo, sinal, baixa, motor: usarMotor }));
   return { frente, fundo, mescla };
 }
 
@@ -95,11 +98,11 @@ const NOME_PARTE = { fundo: 'o fundo (gráficos por baixo dos vídeos)', multipl
 
 // Texto, legendas e blocos são desenhados pelo Remotion: vão como um vídeo transparente, só para referência.
 // parte: 'frente' (por cima dos vídeos, o padrão) ou 'fundo' (por baixo deles; ver graficosDaParte).
-export async function renderizarCamada(id, t, onLinha, { parte = 'frente', intervalo = null, sinal, baixa = false, soSePronta = false } = {}) {
+export async function renderizarCamada(id, t, onLinha, { parte = 'frente', intervalo = null, sinal, baixa = false, soSePronta = false, motor = false } = {}) {
   const soGraficos = graficosDaParte(t, parte);
   // A camada inteira já pronta (feita em segundo plano, por exemplo) serve a qualquer intervalo.
   if (intervalo) {
-    const inteira = await renderizarCamada(id, t, null, { parte, soSePronta: true });
+    const inteira = await renderizarCamada(id, t, null, { parte, soSePronta: true, motor });
     if (inteira) {
       onLinha?.(NOME_PARTE[parte] ? `Camada com ${NOME_PARTE[parte]} já pronta: reaproveitando.` : 'Textos, legendas e efeitos já prontos: reaproveitando a camada.');
       return inteira;
@@ -118,10 +121,14 @@ export async function renderizarCamada(id, t, onLinha, { parte = 'frente', inter
   const fim = Math.min(ate, fimDosGraficos);
   const duracao = fim - de;
   const marca = path.join(saida, '.pronta');
-  const pronta = fs.existsSync(marca) ? { arquivo: saida, sequencia: true, fps: t.fps, duracao, inicio: de } : fs.existsSync(antiga) ? { arquivo: antiga, duracao, inicio: de } : null;
+  // Feita pelo motor próprio: alfa pré-multiplicado, só para o export rápido (ver motor-camada.mjs).
+  const doMotor = saida + '.motor.mov';
+  const pronta = fs.existsSync(marca) ? { arquivo: saida, sequencia: true, fps: t.fps, duracao, inicio: de }
+    : motor && fs.existsSync(doMotor) ? { arquivo: doMotor, premultiplicada: true, duracao, inicio: de }
+      : fs.existsSync(antiga) ? { arquivo: antiga, duracao, inicio: de } : null;
   if (pronta) {
     // Mesmo texto, legenda e efeito de antes: nada a renderizar. Marca o uso para o arquivo não ser descartado.
-    fs.utimesSync(pronta.sequencia ? marca : antiga, new Date(), new Date());
+    fs.utimesSync(pronta.sequencia ? marca : pronta.arquivo, new Date(), new Date());
     onLinha?.(NOME_PARTE[parte] ? `Camada com ${NOME_PARTE[parte]} igual à da última vez: reaproveitando a camada pronta.` : 'Textos, legendas e efeitos iguais aos da última vez: reaproveitando a camada pronta.');
     return pronta;
   }
@@ -135,11 +142,11 @@ export async function renderizarCamada(id, t, onLinha, { parte = 'frente', inter
     const c = path.join(pasta(id), n);
     return fs.statSync(fs.existsSync(path.join(c, '.pronta')) ? path.join(c, '.pronta') : c).mtimeMs;
   };
-  const antigas = fs.readdirSync(pasta(id)).filter((n) => /^camada-[0-9a-f]{12}(\.mov)?$/.test(n))
+  const antigas = fs.readdirSync(pasta(id)).filter((n) => /^camada-[0-9a-f]{12}(\.motor)?(\.mov)?$/.test(n))
     .map((n) => ({ n, t: usoDe(n) })).sort((a, b) => b.t - a.t);
   for (const { n } of antigas.slice(CAMADAS_GUARDADAS - 1)) {
     fs.rmSync(path.join(pasta(id), n), { recursive: true, force: true });
-    if (!n.endsWith('.mov')) fs.rmSync(path.join(pasta(id), n + '.mov'), { force: true });
+    if (!n.endsWith('.mov')) for (const ext of ['.mov', '.motor.mov']) fs.rmSync(path.join(pasta(id), n + ext), { force: true });
   }
   const props = path.join(pasta(id), 'camada-props.json');
   // Só os quadros que mudam vão para o Chrome; os repetidos são ligados a eles no fim (ver camada-quadros.mjs).
@@ -149,6 +156,19 @@ export async function renderizarCamada(id, t, onLinha, { parte = 'frente', inter
   const { lista, indice } = process.env.MOVAI_CAMADA_INTEIRA === '1'
     ? { lista: Array.from({ length: q1 - q0 + 1 }, (_, k) => q0 + k), indice: Array.from({ length: q1 - q0 + 1 }, (_, k) => k) }
     : quadrosDaCamada(soGraficos, q0, q1);
+  // Motor próprio primeiro (export rápido); se ele falhar por qualquer motivo, a camada sai pelo Remotion como antes.
+  // MOVAI_MOTOR=0 desliga o motor (diagnóstico).
+  if (motor && process.env.MOVAI_MOTOR !== '0') {
+    try {
+      onLinha?.(NOME_PARTE[parte] ? `Desenhando ${NOME_PARTE[parte]} (motor próprio)…` : 'Desenhando textos, legendas e efeitos (motor próprio)…');
+      await renderizarCamadaMotor(id, soGraficos, { q0, q1, indice, saida: doMotor, onLinha, sinal });
+      return { arquivo: doMotor, premultiplicada: true, duracao, inicio: de };
+    } catch (e) {
+      fs.rmSync(doMotor, { force: true });
+      if (sinal?.aborted) throw e;
+      onLinha?.(`O motor próprio falhou, usando o Remotion: ${String(e.message ?? e).split('\n')[0]}`);
+    }
+  }
   fs.writeFileSync(props, JSON.stringify({ timeline: soGraficos, quadros: lista }));
   onLinha?.(NOME_PARTE[parte] ? `Renderizando ${NOME_PARTE[parte]} para o Filmcraft…` : 'Renderizando textos, legendas e efeitos para o Filmcraft…');
   const s = carregar();

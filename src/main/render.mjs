@@ -413,9 +413,10 @@ async function exportarPeloFfmpeg(id, saida, { modo, codec, escala, semAudio, fp
     const intervalo = faltam.length < trechos.length ? [trechos[faltam[0]][0], trechos[faltam.at(-1)][1]] : null;
     ({ frente: camada, fundo: camadaFundo, mescla: camadasMescla } = await renderizarCamadas(id, t, (l) => {
       opts.onEvento?.({ log: l });
-      if (/reaproveitando|Renderizando /.test(l)) opts.onEvento?.({ etapa: l.replace(/ para o Filmcraft/, '').replace(/…$/, ''), progresso: 0.05 });
-    }, { intervalo }));
-    if (camada || camadaFundo || camadasMescla.length) temposAtual.push([intervalo ? `Textos e legendas (Remotion, só ${formatarSeg(intervalo[0])}–${formatarSeg(intervalo[1])})` : 'Textos e legendas (Remotion)', Math.round((Date.now() - inicioCamada) / 1000)]);
+      if (/reaproveitando|Renderizando |Desenhando /.test(l)) opts.onEvento?.({ etapa: l.replace(/ para o Filmcraft/, '').replace(/…$/, ''), progresso: 0.05 });
+    }, { intervalo, motor: true }));
+    const quem = [camada, camadaFundo, ...camadasMescla].some((c) => c?.premultiplicada) ? 'motor próprio' : 'Remotion';
+    if (camada || camadaFundo || camadasMescla.length) temposAtual.push([intervalo ? `Textos e legendas (${quem}, só ${formatarSeg(intervalo[0])}–${formatarSeg(intervalo[1])})` : `Textos e legendas (${quem})`, Math.round((Date.now() - inicioCamada) / 1000)]);
   } else opts.onEvento?.({ log: 'Todos os trechos já estavam pré-renderizados: só falta juntar e pôr o som.' });
   if (opts.sinal?.aborted) throw new Error('Render cancelado.');
   const trab = path.join(tmp, 'ffmpeg');

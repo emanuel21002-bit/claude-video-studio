@@ -255,7 +255,7 @@ export function planoFfmpeg(t, { infos = {}, assets, camada = null, camadaFundo 
   if (camadaFundo && so !== 'audio') {
     const fi = entradaCamada(camadaFundo);
     grafo.push(`[${fi}:v]setpts=PTS-STARTPTS[camf]`);
-    grafo.push(`[b0][camf]overlay=eof_action=pass:format=auto,format=yuv420p[bf]`);
+    grafo.push(`[b0][camf]overlay=eof_action=pass:format=auto${camadaFundo.premultiplicada ? ':alpha=premultiplied' : ''},format=yuv420p[bf]`);
     base = 'bf';
   }
 
@@ -451,7 +451,8 @@ export function planoFfmpeg(t, { infos = {}, assets, camada = null, camadaFundo 
   if (camada && so !== 'audio') {
     const ci = entradaCamada(camada);
     grafo.push(`[${ci}:v]setpts=PTS-STARTPTS[cam]`);
-    grafo.push(`[${base}][cam]overlay=eof_action=pass:format=auto[bc]`);
+    // Camada do motor próprio: a cor já vem multiplicada pelo alfa (ver motor-camada.mjs).
+    grafo.push(`[${base}][cam]overlay=eof_action=pass:format=auto${camada.premultiplicada ? ':alpha=premultiplied' : ''}[bc]`);
     base = 'bc';
   }
   const fim = [`format=yuv420p`];

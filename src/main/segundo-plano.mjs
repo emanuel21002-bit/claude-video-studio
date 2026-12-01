@@ -41,7 +41,7 @@ async function rodar(id, onLinha) {
     await prepararOtimizadas(id, t, { sinal, onLinha: (l) => onLinha?.(`Segundo plano: ${l}`) });
     if (sinal.aborted) return;
     const { renderizarCamadas } = await import('./filmcraft.mjs');
-    await renderizarCamadas(id, t, (l) => onLinha?.(`Segundo plano: ${l}`), { sinal, baixa: true });
+    await renderizarCamadas(id, t, (l) => onLinha?.(`Segundo plano: ${l}`), { sinal, baixa: true, motor: true });
     if (sinal.aborted) return;
     // Por último, os trechos de vídeo com as escolhas da última exportação: exportar sem mudar nada vira juntar e pôr
     // o som (medido: 104 s → 2 s num vídeo de 28 s).

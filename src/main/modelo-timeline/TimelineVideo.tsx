@@ -651,6 +651,12 @@ function Aninhada({ item, fps, url, proxies, volumeFora }: { item: any; fps: num
   );
 }
 
+// Marcador invisível com o quadro desenhado: o motor próprio do app (motor-camada.mjs) só captura a tela quando ele
+// mostra o quadro pedido. Não aparece na imagem.
+function Marcador() {
+  return <div data-quadro-atual={useCurrentFrame()} style={{ display: 'none' }} />;
+}
+
 const fontesRegistradas = new Set<string>();
 function useFontesDoUsuario(fontes: Record<string, string> | undefined, url: (a: string) => string) {
   const chave = JSON.stringify(fontes ?? {});
@@ -695,6 +701,7 @@ export const TimelineVideo: React.FC<{ timeline: any; baseAssets?: string; proxi
   return (
     <VozesCtx.Provider value={vozes}>
     <AbsoluteFill data-comp-raiz="" style={{ backgroundColor: timeline.fundo ?? '#000' }}>
+      <Marcador />
       {timeline.trilhas.map((trilha: any, k: number) =>
         trilha.oculta ? null : <Componente key={trilha.id} trilha={trilha} fps={fps} url={url} proxies={proxies} ajustes={trilha.tipo === 'audio' ? undefined : ajustesAcima[k]} />,
       )}
