@@ -61,12 +61,36 @@ export function graficosDaParte(t, parte) {
 }
 
 // Por que esta timeline não sai pelo ffmpeg (vazio = sai).
+// Camada de ajuste que o modo rápido desenha igual à prévia: só cor (Lumetri, com ou sem LUT), sem keyframes, cobrindo
+// inteiros os clipes que estão embaixo dela e sem textos ou gráficos embaixo (esses vão na camada do Remotion, por cima
+// de tudo, e ficariam sem a cor).
+function motivosDoAjuste(t, trAjuste, aj) {
+  const e = aj.efeitos ?? {};
+  if (Object.keys(e).some((k) => k !== 'cor')) return ['camada de ajuste com vinheta, desfoque ou outro efeito além da cor'];
+  if (Object.keys(aj.keyframes ?? {}).length) return ['keyframes na camada de ajuste'];
+  const fim = aj.inicio + aj.duracao;
+  const abaixo = t.trilhas.slice(0, t.trilhas.indexOf(trAjuste)).filter((tr) => !ehAudio(tr) && !tr.oculta).flatMap((tr) => tr.itens);
+  const cruza = (i) => i.inicio < fim - 0.0005 && i.inicio + i.duracao > aj.inicio + 0.0005;
+  const m = [];
+  if (abaixo.some((i) => cruza(i) && !MIDIA.has(i.tipo) && i.tipo !== 'ajuste')) m.push('texto ou gráfico embaixo de camada de ajuste');
+  if (abaixo.some((i) => cruza(i) && MIDIA.has(i.tipo) && (i.inicio < aj.inicio - 0.0005 || i.inicio + i.duracao > fim + 0.0005))) m.push('camada de ajuste cobrindo só parte de um clipe');
+  return m;
+}
+
+// As camadas de ajuste que valem para um item: as das faixas de vídeo acima da dele, a mais próxima primeiro (como
+// ajustesAcima em TimelineVideo.tsx), que cobrem o item.
+function ajustesDoItem(t, tr, i) {
+  const k = t.trilhas.indexOf(tr);
+  return t.trilhas.slice(k + 1).filter((x) => !ehAudio(x) && !x.oculta).flatMap((x) => x.itens)
+    .filter((a) => a.tipo === 'ajuste' && a.efeitos?.cor && a.inicio <= i.inicio + 0.0005 && a.inicio + a.duracao >= i.inicio + i.duracao - 0.0005);
+}
+
 export function motivosSemFfmpeg(t) {
   const m = new Set();
   for (const tr of t.trilhas) {
     if (tr.oculta) continue;
     for (const i of tr.itens) {
-      if (i.tipo === 'ajuste') m.add('camada de ajuste');
+      if (i.tipo === 'ajuste') for (const motivo of motivosDoAjuste(t, tr, i)) m.add(motivo);
       if (i.tipo === 'aninhada') m.add('sequência aninhada com movimento ou efeito');
       if (ehAudio(tr) || !MIDIA.has(i.tipo)) continue;
       if (Object.keys(i.keyframes ?? {}).length) m.add('keyframes em clipe');
@@ -293,30 +317,44 @@ export function planoFfmpeg(t, { infos = {}, assets, camada = null, camadaFundo 
         // tamanho do quadro deixou a montagem cerca de 40% mais rápida (medido: 34,4 s → 20,8 s para 10 s de vídeo).
         if (info.hdr && tonemap) f.push(tonemap);
       }
-      // Efeitos, em RGB.
+      // Efeitos, em RGB, na ordem da prévia: primeiro as LUTs (a do item e as das camadas de ajuste acima dele, cada uma
+      // misturada pela intensidade, como em lut.tsx), depois a cor das camadas de ajuste e por fim a do próprio item
+      // (o filtro CSS de fora, em TimelineVideo.tsx, é o do item).
       const e = i.efeitos ?? {};
-      let lut = null;
-      if (e.cor?.lut) {
-        if (!luts.has(e.cor.lut)) {
+      const ajs = ajustesDoItem(t, tr, i);
+      const etapasLut = [e.cor, ...ajs.map((a) => a.efeitos.cor)].filter((c) => c?.lut).map((c) => {
+        if (!luts.has(c.lut)) {
           const nome = `lut${luts.size}.cube`;
-          luts.set(e.cor.lut, nome);
-          auxiliares.push({ nome, origem: path.join(assets, e.cor.lut) });
+          luts.set(c.lut, nome);
+          auxiliares.push({ nome, origem: path.join(assets, c.lut) });
         }
-        lut = `lut3d=file=${luts.get(e.cor.lut)}:interp=trilinear`;
-      }
-      const cores = filtrosDeCor(e, (e.cor?.lutIntensidade ?? 100) === 100 ? lut : null);
+        return { filtro: `lut3d=file=${luts.get(c.lut)}:interp=trilinear`, intensidade: Math.max(0, Math.min(1, (c.lutIntensidade ?? 100) / 100)) };
+      });
+      const cores = [...ajs.flatMap((a) => filtrosDeCor({ cor: a.efeitos.cor }, null)), ...filtrosDeCor(e, null)];
       const fades = [];
       if (pt?.entrando) fades.push(`fade=t=in:st=${num(pt.entrando.ini - ini)}:d=${num(pt.entrando.fim - pt.entrando.ini)}:alpha=1`);
       if (pt?.saindo && !pt.saindo.comPar) fades.push(`fade=t=out:st=${num(pt.saindo.ini - ini)}:d=${num(pt.saindo.fim - pt.saindo.ini)}:alpha=1`);
       const precisaAlfa = !!(e.corte || i.rotacao || (i.opacidade ?? 1) < 1 || i.tipo === 'imagem' || fades.length);
       f.push(precisaAlfa ? 'format=rgba' : 'format=gbrp');
       let rotulo = `m${k}`;
-      if (lut && (e.cor.lutIntensidade ?? 100) !== 100) {
-        // LUT com intensidade: mistura o quadro com e sem LUT antes do resto da cor.
-        grafo.push(`[${idx}:v]${f.join(',')},split[l${k}a][l${k}b]`);
-        grafo.push(`[l${k}b]${lut}[l${k}c]`);
-        grafo.push(`[l${k}a][l${k}c]blend=all_mode=normal:all_opacity=${num(Math.max(0, Math.min(1, e.cor.lutIntensidade / 100)))}${cores.length ? ',' + cores.join(',') : ''}[${rotulo}]`);
-      } else grafo.push(`[${idx}:v]${[...f, ...cores].join(',')}[${rotulo}]`);
+      // LUT cheia entra na corrente; com intensidade, mistura o quadro com e sem ela, como o mix(r, lut(r), intensidade)
+      // da prévia. No blend a opacidade vale para a PRIMEIRA entrada: ela tem de ser a com LUT (invertido, 20 % virava
+      // 80 % de LUT e o vídeo exportado saía bem mais forte que a prévia).
+      let atual = `${idx}:v`;
+      let corrente = [...f];
+      etapasLut.forEach((l, n) => {
+        if (l.intensidade >= 1) {
+          corrente.push(l.filtro);
+          return;
+        }
+        if (l.intensidade <= 0) return;
+        grafo.push(`[${atual}]${corrente.join(',') || 'null'},split[l${k}_${n}a][l${k}_${n}b]`);
+        grafo.push(`[l${k}_${n}b]${l.filtro}[l${k}_${n}c]`);
+        grafo.push(`[l${k}_${n}c][l${k}_${n}a]blend=all_mode=normal:all_opacity=${num(l.intensidade)}[l${k}_${n}]`);
+        atual = `l${k}_${n}`;
+        corrente = [];
+      });
+      grafo.push(`[${atual}]${[...corrente, ...cores].join(',') || 'null'}[${rotulo}]`);
       const g = [];
       if (e.espelhoH) g.push('hflip');
       if (e.espelhoV) g.push('vflip');
@@ -357,7 +395,12 @@ export function planoFfmpeg(t, { infos = {}, assets, camada = null, camadaFundo 
         // O zoom conta do início do item: quem entra por transição está adiantado alguns quadros.
         const A = Math.round(adiantar * fps);
         const z = `(${num(s)}*(${num(i.zoom.de ?? 1)}+${num((i.zoom.para ?? 1) - (i.zoom.de ?? 1))}*min(1,max(0,n-${A})/${durQ})))`;
-        t2.push(`scale=w='2*ceil(${W}*${z}/2)':h='2*ceil(${H}*${z}/2)':eval=frame`, `crop=${W}:${H}:'(iw-${W})/2-(${num(X)})':'(ih-${H})/2-(${num(Y)})'`);
+        // O recorte usa a mesma conta do tamanho, quadro a quadro: com iw/ih o crop guardava o tamanho do primeiro quadro e o
+        // zoom saía preso ao canto de cima à esquerda, não ao centro como na prévia (medido em 01/12: diferença de 30
+        // contra 2,3 na escala 0-255 num clipe com zoom 1 → 1,06).
+        const lw = `2*ceil(${W}*${z}/2)`;
+        const lh = `2*ceil(${H}*${z}/2)`;
+        t2.push(`scale=w='${lw}':h='${lh}':eval=frame`, `crop=${W}:${H}:'(${lw}-${W})/2-(${num(X)})':'(${lh}-${H})/2-(${num(Y)})'`);
         posX = '0';
         posY = '0';
       } else {

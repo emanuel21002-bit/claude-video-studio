@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { carregar } from './settings.mjs';
 import { rodar, trabalhoPesado } from './proc.mjs';
 import { dirs, caminhoTimeline, caminhoAssets, caminhoCache, relTimeline, hyperframesBin, lerProjeto, gravarProjeto, carimbo, tipoDe } from './workspace.mjs';
-import { ENCODERS_GPU, encoderGpu, infoVideo, transcodificar, TONEMAP } from './transcodificar.mjs';
+import { ENCODERS_GPU, encoderGpu, infoVideo, transcodificar, TONEMAP, TONEMAP_GPU } from './transcodificar.mjs';
 import { escreverModelo, lerTimelineDoRender as lerTimeline, lerTimelineConferida, validarTimeline } from './timeline.mjs';
 import { normalizarSaida, kbpsDe, argsVideo, limparNome } from './exportacao.mjs';
 import { motivosSemFfmpeg, planoFfmpeg, prepararAuxiliares, trechosDeExportacao, recortarTimeline } from './exportar-ffmpeg.mjs';
@@ -91,7 +91,8 @@ async function copiaLeve(id, arquivo, t, itens, opts) {
   if (hdr) proporcao = Math.min(1, proporcao);
   else if (proporcao >= PROPORCAO_MINIMA) return origem;
   // A cópia leve serve a qualquer timeline do projeto que use o clipe na mesma proporção.
-  const destino = path.join(caminhoCache(id), 'render', `${hdr ? 'sdr-' : ''}${Math.round(proporcao * 100)}-${arquivo}`);
+  // sdr2-: tone mapping igual ao da prévia (bt.2390 na placa); as cópias sdr- antigas (hable, mais escuras) não valem.
+  const destino = path.join(caminhoCache(id), 'render', `${hdr ? 'sdr2-' : ''}${Math.round(proporcao * 100)}-${arquivo}`);
   if (fs.existsSync(destino) && fs.statSync(destino).mtimeMs >= fs.statSync(origem).mtimeMs) return destino;
   fs.mkdirSync(path.dirname(destino), { recursive: true });
   const par = (x) => Math.round((x * proporcao) / 2) * 2;
@@ -99,12 +100,27 @@ async function copiaLeve(id, arquivo, t, itens, opts) {
   const parcial = destino + '.tmp.mp4';
   // Só a primeira faixa de áudio: o iPhone grava junto o áudio espacial (apple_apac), que o ffmpeg não decodifica,
   // e pedir todas as faixas (0:a?) fazia a cópia falhar com "Invalid argument" (código 4294967274).
-  await etapa(opts.nome, carregar().ffmpegPath, [
-    '-y', '-hide_banner', '-i', origem, '-map', '0:v:0', '-map', '0:a:0?', '-vf', `scale=${par(info.largura)}:${par(info.altura)}${hdr ? ',' + TONEMAP : ''}`,
+  const args = (pre, vf) => [
+    '-y', '-hide_banner', ...pre, '-i', origem, '-map', '0:v:0', '-map', '0:a:0?', '-vf', vf,
     ...(encoder ? encoder.args : ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '17']),
     // Quadro-chave a cada 0,5 s: buscar um quadro no meio do clipe fica bem mais rápido.
     '-g', '15', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '320k', parcial,
-  ], opts);
+  ];
+  // HDR: o mesmo tone mapping da prévia e da mídia otimizada (bt.2390, na placa). Com o hable da CPU os clipes HDR
+  // saíam bem mais escuros no render do Remotion que na prévia (medido em 01/12: brilho médio 110 contra 121).
+  // Se a placa recusar, fica o da CPU.
+  const vfCpu = `scale=${par(info.largura)}:${par(info.altura)}${hdr ? ',' + TONEMAP : ''}`;
+  let feito = false;
+  if (hdr) {
+    try {
+      await etapa(opts.nome, carregar().ffmpegPath, args(['-init_hw_device', 'vulkan'], `scale=${par(info.largura)}:${par(info.altura)},${TONEMAP_GPU}`), opts);
+      feito = true;
+    } catch (e) {
+      if (opts.sinal?.aborted) throw e;
+      fs.rmSync(parcial, { force: true });
+    }
+  }
+  if (!feito) await etapa(opts.nome, carregar().ffmpegPath, args([], vfCpu), opts);
   fs.renameSync(parcial, destino);
   return destino;
 }
@@ -180,9 +196,13 @@ function escalaDoRender(projeto, resolucao) {
 // ---------- um render por vez ----------
 
 // Tudo o que muda o resultado. Igual ao do último render, o arquivo já existente serve.
+// 2: LUT com intensidade corrigida no motor rápido e LUT nunca pelo Filmcraft (01/12).
+// 3: HDR no render do Remotion com o mesmo tone mapping da prévia e zoom centralizado no rápido (01/12).
+const VERSAO_EXPORT = 3;
 function impressao(id, projeto, modo, formato, ext) {
   const dir = caminhoTimeline(id);
-  const h = crypto.createHash('sha1').update(`${modo}|${formato}|${projeto.engine}|${ext.motor}|${ext.codec}|${ext.fps}|${ext.resolucao}|${ext.qualidade}|${ext.semAudio}|${ext.normalizar}`);
+  // VERSAO_EXPORT muda quando o jeito de exportar muda o resultado: o "nada mudou" não devolve um vídeo feito antes.
+  const h = crypto.createHash('sha1').update(`${VERSAO_EXPORT}|${modo}|${formato}|${projeto.engine}|${ext.motor}|${ext.codec}|${ext.fps}|${ext.resolucao}|${ext.qualidade}|${ext.semAudio}|${ext.normalizar}`);
   const incluir = (pasta) => {
     for (const e of fs.readdirSync(pasta, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
       const c = path.join(pasta, e.name);
@@ -331,7 +351,9 @@ const LIMITE_FILMCRAFT = 60 * 60 * 1000;
 // Motor rápido: um ffmpeg monta o vídeo todo (ver exportar-ffmpeg.mjs), com a camada de textos do Remotion por cima,
 // e já sai no codec final. Na placa de vídeo; se ela recusar, na CPU.
 // Muda quando o jeito de montar um trecho muda: as prévias antigas deixam de valer.
-const VERSAO_PREVIAS = 'previas-1';
+// previas-2: LUT com intensidade corrigida (01/12); os trechos feitos antes saíam com a LUT forte demais.
+// previas-3: zoom centralizado e tone mapping igual ao da prévia (01/12).
+const VERSAO_PREVIAS = 'previas-3';
 const PREVIAS_GUARDADAS = 80;
 const formatarSeg = (x) => `${Math.floor(x / 60)}:${String(Math.floor(x % 60)).padStart(2, '0')}`;
 
@@ -500,7 +522,10 @@ async function exportarPeloFfmpeg(id, saida, { modo, codec, escala, semAudio, fp
   fs.writeFileSync(lista, partes.map((p) => `file '${p.replace(/\\/g, '/').replace(/'/g, "'\\''")}'`).join('\n'));
   await etapa('Juntando os trechos', s.ffmpegPath, [
     '-y', '-hide_banner', '-f', 'concat', '-safe', '0', '-i', lista, ...(som ? ['-i', som, '-map', '0:v', '-map', '1:a'] : ['-map', '0:v']),
-    '-c', 'copy', ...(ext === '.mp4' ? ['-movflags', '+faststart'] : []), saida,
+    // Etiqueta de cor Rec.709 no contêiner (o codificador da placa não grava no vídeo): sem ela, alguns players e redes
+    // podem ler outro espaço de cor e o vídeo pronto aparece com cores diferentes das da prévia.
+    '-c', 'copy', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709', '-color_range', 'tv',
+    ...(ext === '.mp4' || ext === '.mov' ? ['-movflags', ext === '.mp4' ? '+faststart+write_colr' : '+write_colr'] : []), saida,
   ], { ...opts, cwd: trab, peso: [0.97, 1] });
 }
 
@@ -511,7 +536,8 @@ export async function preRenderizarTrechos(id, { sinal, onLinha } = {}) {
   const projeto = lerProjeto(id);
   if (projeto.engine !== 'remotion' || !projeto.timeline || (s.renderMotor ?? 'rapido') !== 'rapido' || !s.renderCodec) return false;
   const t = lerTimeline(id);
-  if (motivosSemFfmpeg(t).length || t.trilhas.some((tr) => tr.itens.some((i) => i.tipo === 'ajuste' || i.tipo === 'aninhada'))) return false;
+  // Camada de ajuste de cor e aninhada que só agrupa o rápido já cobre; o resto aparece nos motivos.
+  if (motivosSemFfmpeg(t).length) return false;
   const { codec, formato } = normalizarSaida({ codec: s.renderCodec, formato: s.renderFormato });
   const encoderId = await encoderGpu();
   const modo = ENCODERS_GPU[encoderId] ? s.renderModo : 'cpu';
@@ -654,6 +680,9 @@ async function executarRender(id, { modo, formato, codec, motor: motorPedido, fp
   // Camada de ajuste só existe no app (o OTIO não leva): com ela o vídeo sai pelo Remotion, que a desenha.
   // Também a sequência aninhada com movimento ou efeito próprio (a que só agrupa já veio desmontada): o OTIO não leva.
   const temAjuste = projeto.timeline && lerTimeline(id).trilhas.some((tr) => tr.itens.some((i) => i.tipo === 'ajuste' || i.tipo === 'aninhada'));
+  // LUT: o Filmcraft não aplica a LUT que recebe pelo OTIO (medido em 01/12: o vídeo saiu igual ao original). O que
+  // o motor rápido não cobrir vai então para o Remotion, que aplica a LUT com o mesmo código da prévia (lut.tsx).
+  const temLut = projeto.timeline && lerTimeline(id).trilhas.some((tr) => tr.itens.some((i) => i.efeitos?.cor?.lut));
   // Rápido: ffmpeg direto; o que ele não cobre vai para o Filmcraft (e, sem ele, para o Remotion).
   let motorVez = motorPedido;
   if (projeto.engine === 'remotion' && projeto.timeline && motorPedido === 'rapido') {
@@ -675,8 +704,8 @@ async function executarRender(id, { modo, formato, codec, motor: motorPedido, fp
     } else onEvento?.({ log: `Modo rápido não cobre ${motivos.join(', ')}: exportando pelo Filmcraft.` });
     motorVez = 'filmcraft';
   }
-  if (temAjuste && motorVez === 'filmcraft' && motor !== 'rapido') onEvento?.({ log: 'A timeline tem camada de ajuste ou sequência aninhada com movimento ou efeito: exportando pelo Remotion, que é quem as desenha.' });
-  if (motor !== 'rapido' && projeto.engine === 'remotion' && projeto.timeline && motorVez === 'filmcraft' && !temAjuste) {
+  if ((temAjuste || temLut) && motorVez === 'filmcraft' && motor !== 'rapido') onEvento?.({ log: temAjuste ? 'A timeline tem camada de ajuste ou sequência aninhada com movimento ou efeito: exportando pelo Remotion, que é quem as desenha.' : 'A timeline tem LUT: exportando pelo Remotion, que aplica a LUT igual à prévia (o Filmcraft não aplica).' });
+  if (motor !== 'rapido' && projeto.engine === 'remotion' && projeto.timeline && motorVez === 'filmcraft' && !temAjuste && !temLut) {
     const { filmcraftDisponivel } = await import('./filmcraft.mjs');
     if (filmcraftDisponivel()) {
       try {
@@ -730,7 +759,9 @@ async function executarRender(id, { modo, formato, codec, motor: motorPedido, fp
         props = [`--props=${arqProps}`];
       }
       // A RX 570 tem 4 GB: mais quadros ao mesmo tempo não acelera e estoura o limite de busca de cada quadro.
-      const base = [cli, 'render', entrada, 'Main', ...publicDir, ...props, '--concurrency=2', '--timeout=120000',
+      // --color-space=bt709: o padrão do Remotion 4 converte os quadros com a matriz BT.601 e sem etiqueta; o vídeo final
+      // é marcado como Rec.709 e os tons saíam um pouco deslocados em relação à prévia.
+      const base = [cli, 'render', entrada, 'Main', ...publicDir, ...props, '--concurrency=2', '--timeout=120000', '--color-space=bt709',
         ...(escala !== 1 ? [`--scale=${escala}`] : []), ...(semAudio ? ['--muted'] : [])];
       if (modo === 'gpu') {
         // Chrome desenha os quadros com a GPU (ANGLE); intermediário rápido e quase sem perda; final no encoder da GPU.

@@ -838,7 +838,9 @@ body.dock-arrastando video, body.dock-arrastando .previa-host, body.dock-arrasta
 .tl-redim { position: absolute; left: 0; right: 0; bottom: -3px; height: 6px; cursor: row-resize; z-index: 4; }
 .tl-redim:hover { background: rgba(64, 150, 243, 0.6); }
 .tl-codigo { flex-shrink: 0; }
-.tl-linha { overflow: hidden; }
+/* clip, não hidden: hidden faz da linha uma área de rolagem, e o cabeçalho da faixa (sticky) ficava preso nela em vez
+   de parar no canto esquerdo ao rolar a timeline para a direita. */
+.tl-linha { overflow: clip; }
 
 .sel-workspace { width: auto; max-width: 240px; padding: 5px 8px; }
 .dlg-workspace { width: 360px; }

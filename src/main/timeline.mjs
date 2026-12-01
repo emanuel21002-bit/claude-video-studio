@@ -62,6 +62,16 @@ function separarSobrepostos(t) {
 // Devolve true se mudou algo.
 export function migrarTimeline(t) {
   let mudou = false;
+  // Faixa sem id ou com id repetido (o Claude às vezes repete, como "trilha"): a prévia e o arrastar entre faixas
+  // achavam a faixa pelo id e confundiam as duas. Cada uma ganha um id próprio.
+  const ids = new Set();
+  for (const tr of t?.trilhas ?? []) {
+    if (!tr.id || ids.has(tr.id)) {
+      tr.id = novoId('t');
+      mudou = true;
+    }
+    ids.add(tr.id);
+  }
   for (const tr of t?.trilhas ?? []) {
     if (TIPOS_ANTIGOS[tr.tipo]) {
       tr.tipo = TIPOS_ANTIGOS[tr.tipo];

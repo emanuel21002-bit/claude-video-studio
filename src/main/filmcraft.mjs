@@ -125,6 +125,9 @@ export async function renderizarCamada(id, t, onLinha, { parte = 'frente', inter
     return pronta;
   }
   if (soSePronta) return null;
+  // Timeline nova ainda não tem a pasta: sem ela, a leitura abaixo falhava (ENOENT) e o export rápido inteiro caía
+  // para o Filmcraft (medido no log de 30/11: 505 s em vez de uns 70 s).
+  fs.mkdirSync(pasta(id), { recursive: true });
   // Guarda as últimas camadas: voltar a uma versão anterior (desfazer uma troca de cor, por exemplo) não renderiza de novo.
   // Pastas de PNG (com o .mov ao lado, se foi feito) e camadas antigas em .mov; a data é a do último uso.
   const usoDe = (n) => {
