@@ -1072,7 +1072,8 @@ async function abrirProjeto(id) {
   (estado.pastasAbertas ??= new Set()).add(p.grupo?.id ?? p.id);
   mostrarVista('editor');
   $('#topo-titulo').textContent = p.grupo?.nome ?? p.nome;
-  await TL.fechar();
+  // Com timeline, a tela fica como está até a nova abrir (TL.abrir troca sem esconder nada).
+  if (!p.timeline) await TL.fechar();
   $('#ed-nome').textContent = p.nome;
   $('#ed-info').textContent = `${p.estiloNome} · ${p.engine === 'remotion' ? 'Remotion' : 'HyperFrames'} · ${p.largura}x${p.altura}`;
   // No editor compacto a linha de informações fica escondida: aparece ao passar o mouse no nome.
@@ -1080,7 +1081,11 @@ async function abrirProjeto(id) {
   $('#mensagens').innerHTML = '';
   estado.rotulo = p.rotulo;
   for (const m of p.chat) addMsg(m.de, m.texto, m.tl);
-  if (p.renders[0]) mostrarVideo(p.renders[0].preview ?? p.renders[0].arquivo);
+  if (p.timeline) {
+    // Só carrega o render no player escondido; a prévia ao vivo continua na frente.
+    if (p.renders[0]) $('#player').src = urlArquivo(p.renders[0].preview ?? p.renders[0].arquivo) + '?t=' + Date.now();
+    else $('#player').removeAttribute('src');
+  } else if (p.renders[0]) mostrarVideo(p.renders[0].preview ?? p.renders[0].arquivo);
   else {
     $('#player').removeAttribute('src');
     $('#player-vazio').hidden = false;
