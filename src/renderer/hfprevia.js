@@ -58,22 +58,25 @@ const HFP = (() => {
 
   async function iniciar() {
     const idAberto = s.id;
+    // Só o pedido mais recente mexe na tela: uma resposta atrasada de um pedido anterior não cobre o player.
+    const pedido = (s.pedido = (s.pedido ?? 0) + 1);
+    const vale = () => s?.id === idAberto && s.pedido === pedido;
     aviso('Abrindo a prévia…');
     let info;
     try {
       info = await api.abrirPreviaHf(idAberto);
     } catch (e) {
-      if (s?.id === idAberto) aviso('A prévia não abriu: ' + e.message.split('\n')[0]);
+      if (vale()) aviso('A prévia não abriu: ' + e.message.split('\n')[0]);
       return;
     }
-    if (s?.id !== idAberto) return;
+    if (!vale() || info.cancelado) return;
     s.pendente = !!info.pendente;
     if (s.pendente) return aviso('A prévia aparece aqui quando o Claude criar a composição.');
     s.info = info;
     try {
       await montar();
     } catch (e) {
-      if (s?.id === idAberto) aviso('A prévia não abriu: ' + e.message);
+      if (vale()) aviso('A prévia não abriu: ' + e.message);
     }
   }
 

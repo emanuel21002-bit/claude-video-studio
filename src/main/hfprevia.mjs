@@ -66,12 +66,26 @@ export async function abrirPreviaHf(id, aoMudar) {
   const player = path.join(path.dirname(path.dirname(bin)), 'dist', 'hyperframes-player.global.js');
   const tamanho = { largura: projeto.largura || 1080, altura: projeto.altura || 1920 };
 
-  if (atual?.id === id && atual.filho.exitCode === null) {
-    return { url: `http://127.0.0.1:${atual.porta}/composition/index.html`, player, ...tamanho };
+  // A sessão é registrada antes de qualquer espera: um segundo pedido da mesma timeline (abrir o projeto duas vezes
+  // seguidas) aguarda o mesmo servidor em vez de derrubá-lo e subir outro.
+  if (atual?.id === id && !atual.falhou && (atual.filho?.exitCode ?? null) === null) {
+    const url = await atual.pronta;
+    return url ? { url, player, ...tamanho } : { cancelado: true };
   }
   fecharPreviaHf();
+  const sessao = { id };
+  atual = sessao;
+  sessao.pronta = subirServidor(sessao, dir, bin, aoMudar);
+  sessao.pronta.catch(() => (sessao.falhou = true));
+  // null: outra timeline (ou o mesmo projeto reaberto) tomou o lugar antes de o servidor ficar pronto.
+  const url = await sessao.pronta;
+  return url ? { url, player, ...tamanho } : { cancelado: true };
+}
 
+async function subirServidor(sessao, dir, bin, aoMudar) {
+  const { id } = sessao;
   const porta = await portaLivre();
+  if (atual !== sessao) return null;
   let log = '';
   const filho = spawn(carregar().nodePath, [bin, 'play', dir, '--no-open', '--port', String(porta)], {
     cwd: dir,
@@ -83,13 +97,13 @@ export async function abrirPreviaHf(id, aoMudar) {
   };
   filho.stdout.on('data', guardar);
   filho.stderr.on('data', guardar);
-  const sessao = { id, filho, porta };
-  atual = sessao;
+  sessao.filho = filho;
+  sessao.porta = porta;
 
   const url = `http://127.0.0.1:${porta}/composition/index.html`;
   const limite = Date.now() + 45000;
   while (!(await responde(url))) {
-    if (atual !== sessao) throw new Error('Prévia trocada por outra timeline.');
+    if (atual !== sessao) return null;
     if (filho.exitCode !== null || Date.now() > limite) {
       if (atual === sessao) fecharPreviaHf();
       throw new Error('O player do HyperFrames não abriu: ' + (log.trim().split('\n').pop() || 'sem resposta'));
@@ -106,5 +120,5 @@ export async function abrirPreviaHf(id, aoMudar) {
   } catch {
     // Sem observar a pasta a prévia ainda funciona; só não recarrega sozinha.
   }
-  return { url, player, ...tamanho };
+  return url;
 }
