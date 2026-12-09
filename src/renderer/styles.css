@@ -1414,3 +1414,7 @@ body.arrastando-valor, body.arrastando-valor * { cursor: ew-resize !important; u
 #materiais.lista .material-nome { padding: 0; font-size: 12px; }
 #materiais.lista .material-info { padding: 0 6px 0 0; font-size: 11px; }
 #materiais.lista .material-trocar { position: static; }
+
+/* Narração na mesma página dos materiais. */
+.bloco-narracao, .bloco-narrados { margin-top: 22px; }
+.bloco-narracao .check { display: block; margin-top: 10px; }

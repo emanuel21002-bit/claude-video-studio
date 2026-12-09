@@ -19,6 +19,7 @@ export const PADRAO = {
   ffmpegPath: 'ffmpeg',
   modeloClaude: 'claude-opus-5-5',
   esforcoClaude: 'high', // low | medium | high | xhigh
+  modeloAjustes: 'claude-sonnet-5-5', // pedidos depois da montagem; '' = o mesmo da montagem
   apiKey: '',
   atalhos: {}, // id da ação -> teclas, só o que o usuário mudou (ver ACOES_TECLADO em renderer/timeline.js)
   renderModo: 'gpu', // gpu | cpu

@@ -14,7 +14,7 @@ import { gerarLegendas, resumoLegendas } from './timeline.mjs';
 import { whisperDisponivel, transcrever } from './transcricao.mjs';
 import { transcreverVideo, transcricaoDoArquivo } from './transcricao-video.mjs';
 import { transcreverTimeline } from './transcricao-timeline.mjs';
-import { novaTimeline, escreverBriefing, caminhoAssets } from './workspace.mjs';
+import { novaTimeline, escreverBriefing, caminhoAssets, garantirSkills } from './workspace.mjs';
 import { importarParaProjeto } from './timeline.mjs';
 import os from 'node:os';
 
@@ -72,7 +72,7 @@ estilo: fonte (Montserrat|Inter|Poppins|Roboto|Anton|Bebas Neue|Cal Sans|Oswald|
 - Para validar sem renderizar: node ${bin} check ${rel}`;
 }
 
-function promptSistema(p, todas = null) {
+export function promptSistema(p, todas = null) {
   const rel = relTimeline(p.id);
   return `
 Você está dentro do MovAi, um app de edição automática de vídeo. Você é o editor: monta, ajusta e exporta o vídeo do usuário.
@@ -122,7 +122,7 @@ SKILLS (chame com Skill só quando o pedido pedir, uma vez por assunto; elas val
 
 COMO TRABALHAR:
 - Responda sempre em português do Brasil, curto e direto: o usuário vê suas mensagens num chat ao lado do player.
-- Na primeira montagem: leia o briefing, monte o vídeo completo (cenas de 1 a 2 s) e pare: não confira com ver_quadros nem renderize, o usuário faz isso.
+- Na primeira montagem: leia o briefing, monte o vídeo completo (cenas de 1 a 2 s) e pare. A timeline começa sem os vídeos e fotos (só a narração e a música): escolha nos materiais só os trechos que combinam com cada fala e monte a V1 do zero, sem passar do fim da narração. Depois disso, não confira com ver_quadros nem renderize, o usuário faz isso.
 ${p.timeline ? '- Em pedidos de alteração: altere só o que foi pedido na timeline e diga em uma ou duas frases o que mudou. A prévia ao vivo do app já mostra a mudança; só renderize quando o usuário pedir.\n- Mensagens podem trazer [Aberta agora: … ; cursor …] com a timeline aberta, a posição do cursor e o item selecionado: é a isso que o usuário se refere com "aqui" ou "esse".' : '- Em pedidos de alteração: altere só o que foi pedido, sem renderizar nem conferir (o usuário faz isso), e diga em uma ou duas frases o que mudou.'}
 `.trim();
 }
@@ -168,7 +168,21 @@ function resumoFerramenta(nome, input = {}) {
 // {tipo:'texto', texto} | {tipo:'acao', texto} | {tipo:'render', ...} | {tipo:'fim', custo} | {tipo:'erro', texto}
 // Com { chat: true} é o chat único do projeto: uma sessão só, que mexe em qualquer timeline dele. `id` é a timeline
 // aberta no momento (o foco); as ferramentas aceitam o parâmetro "timeline" para agir em outra.
-export async function conversar(id, mensagem, onEvento, { chat = false } = {}) {
+// Modelo por tarefa: a montagem usa o escolhido; os ajustes depois dela, o de "Modelo dos ajustes" (padrão: Sonnet,
+// bem mais barato que o Opus para "troca essa cena" e "muda a cor da legenda").
+export function modeloDaTarefa(s, tarefa) {
+  if (tarefa === 'montagem') return s.modeloClaude;
+  return s.modeloAjustes || s.modeloClaude;
+}
+
+// Prompt próprio, curto: o preset do Claude Code (instruções de programação, git, tarefas…) e as ferramentas que o
+// editor não usa iam em toda chamada e eram a maior parte da base.
+export function cabecalho() {
+  const hoje = new Date().toISOString().slice(0, 10);
+  return `Você é o editor de vídeo do MovAi, um app desktop. Trabalha com as ferramentas listadas, em arquivos do workspace (diretório atual, Windows). Use caminhos relativos ao workspace ou absolutos. Edit só depois de Read do mesmo arquivo; prefira Edit a Write em arquivo que já existe. Não invente caminhos: procure com Glob/Grep. Hoje é ${hoje}.`;
+}
+
+export async function conversar(id, mensagem, onEvento, { chat = false, tarefa = 'ajuste' } = {}) {
   if (emExecucao.has(id) || (chat && chatOcupado(id))) throw new Error('O Claude ainda está trabalhando neste projeto.');
   const s = carregar();
   const projeto = lerProjeto(id);
@@ -535,25 +549,32 @@ export async function conversar(id, mensagem, onEvento, { chat = false } = {}) {
   };
 
   try {
+    garantirSkills((l) => onEvento({ tipo: 'log', texto: l }));
+    const basicas = ['Read', 'Write', 'Edit', 'Glob', 'Grep', 'Skill', 'WebSearch', 'WebFetch'];
+    const precisaBash = (chat ? timelinesDoProjeto(id) : [projeto]).some((x) => !x.timeline);
     const q = query({
       prompt: mensagem,
       options: {
         cwd: dirs().ws,
-        model: s.modeloClaude,
+        model: modeloDaTarefa(s, tarefa),
         effort: ['low', 'medium', 'high', 'xhigh'].includes(s.esforcoClaude) ? s.esforcoClaude : 'high',
         resume: (chat ? sessaoChat(projeto.projetoId) : projeto.sessionId) ?? undefined,
         abortController: controle,
         pathToClaudeCodeExecutable: claudeExe(),
         env,
-        settingSources: ['user', 'project'],
-        systemPrompt: { type: 'preset', preset: 'claude_code', append: promptSistema(projeto, chat ? timelinesDoProjeto(id) : null) },
+        // Só o workspace: as configurações do usuário (plugins, hooks, ~45 skills, MCPs) iam em toda chamada e
+        // pesavam na base. As skills que o app usa ficam em <workspace>/.claude/skills (garantirSkills).
+        settingSources: ['project'],
+        systemPrompt: cabecalho() + String.fromCharCode(10, 10) + promptSistema(projeto, chat ? timelinesDoProjeto(id) : null),
+        // Só as ferramentas embutidas que o editor usa; Bash só quando há timeline em código (HyperFrames/Remotion antigo).
+        tools: [...basicas, ...(precisaBash ? ['Bash'] : [])],
         mcpServers: { studio },
         hooks: { PreToolUse: [{ matcher: 'Bash|PowerShell', hooks: [barrarRenderPorFora] }] },
         permissionMode: 'dontAsk',
         allowedTools: [
-          'Read', 'Write', 'Edit', 'Glob', 'Grep', 'Bash', 'Skill',
+          ...basicas, ...(precisaBash ? ['Bash'] : []),
           'mcp__studio__renderizar', 'mcp__studio__ver_quadros', 'mcp__studio__ver_materiais', 'mcp__studio__listar_pack', 'mcp__studio__usar_do_pack', 'mcp__studio__ver_referencia', 'mcp__studio__resumo_timeline', 'mcp__studio__editar_timeline', 'mcp__studio__gerar_legendas', 'mcp__studio__salvar_estilo',
-          'mcp__studio__transcrever', 'mcp__studio__nova_timeline', 'mcp__studio__buscar_midia', 'mcp__studio__baixar_midia', 'WebSearch', 'WebFetch',
+          'mcp__studio__transcrever', 'mcp__studio__nova_timeline', 'mcp__studio__buscar_midia', 'mcp__studio__baixar_midia',
         ],
         stderr: (d) => onEvento({ tipo: 'log', texto: d }),
       },
@@ -592,10 +613,12 @@ function guardarSessao(id, sessionId, chat = false) {
   }
 }
 
-export function primeiraMensagem(p, salvarEstilo, referencia) {
-  let m = `Leia ${relTimeline(p.id)}/BRIEFING.md e monte o vídeo completo no estilo pedido, com cenas de 1 a 2 segundos cada. Não confira com mcp__studio__ver_quadros nem renderize: eu faço isso. Me diga em poucas linhas o que montou.`;
+export function primeiraMensagem(p, salvarEstilo, referencia, preMontagem = null) {
+  let m = preMontagem
+    ? `Leia ${relTimeline(p.id)}/BRIEFING.md. O app já pré-montou a V1 sem você (${preMontagem} A pasta de cada material diz o que ele mostra.) Não leia timeline.json: veja com mcp__studio__resumo_timeline, troque com mcp__studio__editar_timeline só as cenas que não combinarem com a fala, e complete o acabamento no estilo pedido, só o que o app ainda não fez (legendas com mcp__studio__gerar_legendas, logo, selos, efeitos, transições, música), em poucas chamadas de editar_timeline. Mantenha os cortes de 1 a 2 s. Não confira com mcp__studio__ver_quadros nem renderize: eu faço isso. Me diga em poucas linhas o que fez.`
+    : `Leia ${relTimeline(p.id)}/BRIEFING.md e monte o vídeo completo no estilo pedido, com cenas de 1 a 2 segundos cada. Não confira com mcp__studio__ver_quadros nem renderize: eu faço isso. Me diga em poucas linhas o que montou.`;
   if (p.lote) m += ` Este é o vídeo ${p.lote.indice} de ${p.lote.total} de um lote: mesmos materiais, cada vídeo com sua narração.`;
-  if (referencia) m += ` Para o lote ter a mesma identidade, leia antes (só leitura) ${relTimeline(referencia)}/src/blocos.tsx e o estilo de alguns itens de ${relTimeline(referencia)}/timeline.json com Grep, e siga o mesmo visual, adaptando os cortes e a escolha das cenas a esta narração.`;
+  if (referencia && !/aprendido de \d+ vídeos/.test(preMontagem ?? '')) m += ` Para o lote ter a mesma identidade, leia antes (só leitura) ${relTimeline(referencia)}/src/blocos.tsx e o estilo de alguns itens de ${relTimeline(referencia)}/timeline.json com Grep, e siga o mesmo visual, adaptando os cortes e a escolha das cenas a esta narração.`;
   if (salvarEstilo) m += ' No final, salve o estilo com mcp__studio__salvar_estilo, com um nome curto que o descreva.';
   return m;
 }

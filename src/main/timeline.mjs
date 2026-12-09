@@ -241,6 +241,10 @@ export function timelineInicial(p) {
   for (const m of p.materiais) {
     // Narração no próprio vídeo: só o vídeo falado entra na linha do tempo; o resto o Claude usa como cobertura.
     if (p.narradoPor && m.tipo !== 'audio' && m.arquivo !== p.narradoPor) continue;
+    // O app não põe os vídeos e fotos na V1: o Claude escolhe os trechos nos materiais e monta do zero. Pôr todos os
+    // clipes inteiros fazia uma timeline de 13 min para 1 min de narração, e ele gastava crédito apagando e
+    // reorganizando. Só o vídeo falado (narração no próprio vídeo) entra, porque ele é a narração.
+    if (m.tipo !== 'audio' && m.arquivo !== p.narradoPor) continue;
     if (m.tipo === 'audio') {
       trilhaMusical.push({ id: novoId(), tipo: 'audio', arquivo: m.arquivo, inicio: 0, duracao: m.duracao ?? 10, corteInicio: 0, volume: 0.15 });
     } else {

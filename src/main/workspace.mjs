@@ -115,18 +115,26 @@ function copiarChromeHyperframes(onLinha) {
   onLinha?.('Chrome do HyperFrames copiado.');
 }
 
-function copiarSkills(onLinha) {
-  const origem = carregar().skillsOrigem;
+// Só as skills que o prompt do agente manda usar. O agente não carrega mais as configurações do usuário (plugins,
+// hooks e as ~45 skills de ~/.claude), que pesavam em toda chamada; estas ficam no workspace.
+const SKILLS_DO_APP = /^(edicao-reels-estetica|roteiros-estetica-automotiva|caption-animation|short-form-video|lower-thirds|countdown-video|remotion-.*|hyperframes|hyperframes-registry)$/;
+
+export function garantirSkills(onLinha) {
   const destino = path.join(dirs().ws, '.claude', 'skills');
-  if (!origem || !fs.existsSync(origem)) {
-    // O agente também lê as skills do usuário (~/.claude/skills); só avisa se nem essas existirem.
-    const doUsuario = path.join(os.homedir(), '.claude', 'skills');
-    if (fs.existsSync(doUsuario)) onLinha?.('Usando as skills do usuário (~/.claude/skills).');
-    else onLinha?.(`Pasta de skills não encontrada (${origem}); seguindo sem as skills.`);
+  if (fs.existsSync(destino) && fs.readdirSync(destino).length) return;
+  copiarSkills(onLinha);
+}
+
+function copiarSkills(onLinha) {
+  let origem = carregar().skillsOrigem;
+  const destino = path.join(dirs().ws, '.claude', 'skills');
+  if (!origem || !fs.existsSync(origem)) origem = path.join(os.homedir(), '.claude', 'skills');
+  if (!fs.existsSync(origem)) {
+    onLinha?.(`Pasta de skills não encontrada (${origem}); seguindo sem as skills.`);
     return;
   }
   fs.mkdirSync(destino, { recursive: true });
-  for (const nome of fs.readdirSync(origem)) {
+  for (const nome of fs.readdirSync(origem).filter((n) => SKILLS_DO_APP.test(n))) {
     fs.cpSync(path.join(origem, nome), path.join(destino, nome), { recursive: true, force: true });
   }
   onLinha?.('Skills de edição copiadas para o workspace.');
