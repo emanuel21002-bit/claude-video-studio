@@ -11,6 +11,12 @@ import { folhaDeQuadros, folhaDeMateriais, folhaDeReferencia, resumoTimeline, ed
 const imagem = (arquivo) => ({ type: 'image', data: fs.readFileSync(arquivo).toString('base64'), mimeType: 'image/jpeg' });
 import { salvarEstilo } from './presets.mjs';
 import { gerarLegendas, resumoLegendas } from './timeline.mjs';
+import { whisperDisponivel, transcrever } from './transcricao.mjs';
+import { transcreverVideo, transcricaoDoArquivo } from './transcricao-video.mjs';
+import { transcreverTimeline } from './transcricao-timeline.mjs';
+import { novaTimeline, escreverBriefing, caminhoAssets } from './workspace.mjs';
+import { importarParaProjeto } from './timeline.mjs';
+import os from 'node:os';
 
 const require = createRequire(import.meta.url);
 
@@ -33,7 +39,7 @@ Formato (tempos em segundos): { largura, altura, fps, fundo, trilhas: [{ id, tip
 Faixas, como no Filmcraft e no CapCut: só existem tipo "video" e tipo "audio". A tela chama as de vídeo de V1, V2, V3… na ordem em que aparecem em trilhas (V1 é a de baixo; as seguintes ficam por cima, como camadas) e as de áudio de A1, A2… Qualquer item visual (video, imagem, texto, bloco, legenda) cabe em qualquer faixa de vídeo; audio só em faixa de áudio. Para pôr algo por cima, use uma faixa de vídeo mais alta (ou crie uma: { id, tipo: "video", itens: [] } depois das outras de vídeo). Cada faixa é uma linha só: os itens de uma faixa não se sobrepõem (podem se encostar). Para pôr um item por cima de outro, use outra faixa; se dois se sobrepuserem, o app move o que começa depois para a próxima faixa livre. Não dê nome às faixas sem o usuário pedir. "altura" numa faixa é só o tamanho dela na tela: não mexa. Chaves da faixa, ligadas pelo usuário no cabeçalho: oculta (vídeo), muda e solo (áudio; com alguma em solo, só as em solo tocam), bloqueada (não mexa nos itens de faixa bloqueada) e semAlvo (faixa fora do destino de colar): não mude sem o usuário pedir.
 Itens com o mesmo "vinculo" são o vídeo e o áudio do mesmo trecho (o usuário inseriu juntos): ao mover, cortar ou apagar um, faça o mesmo com o outro.
 Todo item tem: id único, tipo, inicio, duracao.
-- video: arquivo, corteInicio (segundo do arquivo onde começa), velocidade, volume (0 a 1; use 0 quando houver narração), ajuste (cover|contain).
+- video: arquivo, corteInicio (segundo do arquivo onde começa), velocidade, volume (ganho linear: 1 = som original, 0 = mudo, até 5,6 = +15 dB; use 0 quando houver narração; a tela mostra em dB), ajuste (cover|contain).
 - imagem: arquivo, ajuste, largura (px; sem ela ocupa o quadro).
 - audio: arquivo, corteInicio, velocidade, volume, fadeIn, fadeOut, abaixar (0 a 1: a música desce para esse volume enquanto a narração ou a fala do vídeo toca e volta nas pausas; use na trilha de fundo, ex.: 0.3, em vez de cortar o volume à mão).
 - texto: texto, estilo. legenda: texto, palavras [{texto, inicio, fim}] (tempos relativos ao início da legenda), estilo.
@@ -90,7 +96,10 @@ FERRAMENTAS DO APP:
 - mcp__studio__ver_quadros — devolve uma imagem com os momentos pedidos, em segundos, para conferir legenda, enquadramento e cortes.
 - mcp__studio__ver_materiais — devolve uma imagem com os materiais numerados e a lista deles.
 ${p.referencias?.length ? '- mcp__studio__ver_referencia — estuda o material de referência que o usuário enviou: quadros com o segundo, duração e instantes dos cortes. Chame uma vez antes de montar (de novo só com momentos específicos) e reproduza a linguagem de edição dela (ritmo, legendas, transições, cores, efeitos), nunca o conteúdo. Ao salvar o estilo, inclua na receita o que aprendeu da referência.\n' : ''}
-${p.timeline ? '- mcp__studio__resumo_timeline — a timeline sem as palavras das legendas; com ids, os itens completos.\n- mcp__studio__editar_timeline — altera, adiciona ou remove itens pelo id.\n' : ''}${p.timeline ? '- mcp__studio__gerar_legendas — cria a trilha de legendas a partir da transcrição, seguindo os pedaços de narração que estão na timeline.\n' : ''}- mcp__studio__salvar_estilo — guarda o estilo deste vídeo como preset reutilizável no app. Use quando o usuário pedir para salvar o estilo. Escreva as instruções como receita completa e concreta (fontes, tamanhos, posições, cores em hex, ritmo de cortes, transições, efeitos), para outro vídeo sair igual sem ver este código.
+${p.timeline ? '- mcp__studio__resumo_timeline — a timeline sem as palavras das legendas; com ids, os itens completos.\n- mcp__studio__editar_timeline — altera, adiciona ou remove itens pelo id.\n' : ''}- mcp__studio__transcrever — transcreve com o Whisper do app (sem ffmpeg nem Whisper por fora): sem arquivos, tudo o que toca na timeline, com os tempos dela; com arquivos, os áudios/vídeos pedidos, com os tempos de cada arquivo. Use quando o usuário pedir transcrição ou legendas de um áudio que ainda não tem transcrição.
+- FOTOS E VÍDEOS DA INTERNET (b-roll, fundos, ícones): procure com mcp__studio__buscar_midia (Pexels e Pixabay se o usuário pôs a chave nas Configurações; sem chave, Openverse para fotos e Wikimedia Commons para fotos e vídeos) e traga com mcp__studio__baixar_midia, que põe o arquivo nos materiais do projeto. Para outro site, use WebSearch e WebFetch para achar o endereço direto do arquivo. Prefira mídia de uso livre e diga ao usuário a fonte e a licença. Nunca baixe por Bash, curl ou PowerShell. Se precisar de vídeo do Pexels/Pixabay e não houver chave, peça ao usuário para colar a chave grátis em Configurações.
+- mcp__studio__nova_timeline — cria uma timeline nova no projeto a partir de um áudio de narração (arquivo dos materiais ou um caminho que o usuário mandou), já transcrita e com BRIEFING.md próprio, no mesmo estilo e formato da aberta. Depois monte nela passando "timeline" com o rótulo devolvido. Arquivos que o usuário arrasta para o chat chegam como [Arquivos enviados: …] e já estão em ${relAssets(p.id)}/.
+${p.timeline ? '- mcp__studio__gerar_legendas — cria a trilha de legendas a partir da transcrição, seguindo os pedaços de narração que estão na timeline.\n' : ''}- mcp__studio__salvar_estilo — guarda o estilo deste vídeo como preset reutilizável no app. Use quando o usuário pedir para salvar o estilo. Escreva as instruções como receita completa e concreta (fontes, tamanhos, posições, cores em hex, ritmo de cortes, transições, efeitos), para outro vídeo sair igual sem ver este código.
 
 ${resumoPacks(p) ? resumoPacks(p) + '\n\n' : ''}ECONOMIA (cada imagem e cada arquivo lido é reenviado em todos os turnos; siga sempre):
 - Conversão de vídeo (codec, formato, compressão) não é com você: o app cuida dos materiais (a cópia leve da prévia é feita por ele) e tem um conversor próprio. Nunca rode ffmpeg nem HandBrake; se um material não abrir, avise o usuário.
@@ -301,7 +310,178 @@ export async function conversar(id, mensagem, onEvento, { chat = false } = {}) {
         },
         async ({ timeline, ...args }) => {
           try {
-            return { content: [{ type: 'text', text: resumoLegendas(gerarLegendas(resolver(timeline), args)) }] };
+            const tid = resolver(timeline);
+            // Sem narração própria, as legendas vêm da transcrição da timeline (ferramenta transcrever).
+            // Também quando a da timeline é mais nova (transcrita de novo pelo chat ou pelo painel).
+            const pasta = path.join(dirs().ws, relTimeline(tid));
+            const mt = (n) => { try { return fs.statSync(path.join(pasta, n)).mtimeMs; } catch { return -1; } };
+            const daTimeline = mt('transcricao-timeline.json') > mt('transcricao.json');
+            return { content: [{ type: 'text', text: resumoLegendas(gerarLegendas(tid, { ...args, daTimeline })) }] };
+          } catch (e) {
+            return { content: [{ type: 'text', text: e.message }], isError: true };
+          }
+        },
+      ),
+      tool(
+        'transcrever',
+        'Transcreve com o Whisper do app. Sem arquivos: tudo o que toca na timeline, com os tempos da timeline (gerar_legendas usa este resultado quando a timeline não tem narração própria). Com arquivos: cada áudio/vídeo dos materiais, com os tempos do arquivo.',
+        { arquivos: z.array(z.string()).max(10).optional().describe('Nomes dos arquivos em assets/.'), refazer: z.boolean().optional().describe('Transcreve de novo mesmo se já houver transcrição.'), timeline: tlParam },
+        async ({ arquivos, refazer, timeline }) => {
+          try {
+            if (!whisperDisponivel()) throw new Error('O Whisper não está instalado no app.');
+            const tid = resolver(timeline);
+            const fmt = (x) => x.toFixed(1);
+            const aviso = (l) => onEvento({ tipo: 'acao', texto: l });
+            if (!arquivos?.length) {
+              const r = await transcreverTimeline(tid, aviso, controle.signal);
+              const linhas = r.segmentos.map((s) => `${fmt(s.inicio)}-${fmt(s.fim)} ${s.texto}`);
+              return { content: [{ type: 'text', text: `Transcrição da timeline (${r.palavras.length} palavras):\n${linhas.join('\n') || '(nenhuma fala)'}` }] };
+            }
+            const projeto = lerProjeto(tid);
+            const todos = [...projeto.materiais, ...(projeto.narracao ? [projeto.narracao] : [])];
+            const partes = [];
+            for (const nome of arquivos) {
+              const m = todos.find((x) => x.arquivo === nome || x.arquivo === path.basename(nome));
+              if (!m) throw new Error(`"${nome}" não está nos materiais do projeto.`);
+              let tr = refazer ? null : transcricaoDoArquivo(tid, m.arquivo);
+              if (!tr) {
+                await transcreverVideo(tid, { arquivo: m.arquivo, duracao: m.duracao ?? 0 }, aviso, controle.signal);
+                tr = transcricaoDoArquivo(tid, m.arquivo);
+              }
+              partes.push(`${m.arquivo}:\n` + (tr?.segmentos ?? []).map((s) => `${fmt(s.inicio)}-${fmt(s.fim)} ${s.texto}`).join('\n'));
+            }
+            return { content: [{ type: 'text', text: partes.join('\n\n') }] };
+          } catch (e) {
+            return { content: [{ type: 'text', text: e.message }], isError: true };
+          }
+        },
+      ),
+      tool(
+        'buscar_midia',
+        'Procura fotos ou vídeos em bancos de mídia: pexels e pixabay (fotos e vídeos de uso livre; precisam da chave nas Configurações), openverse (fotos com licença aberta: Wikimedia, Flickr, StockSnap…) e wikimedia (Commons, fotos e vídeos). Devolve tamanho, duração, licença, página e o endereço direto para baixar com baixar_midia.',
+        {
+          busca: z.string().min(2).describe('O que procurar, de preferência em inglês (ex.: "runner sunset").'),
+          tipo: z.enum(['foto', 'video']).optional().describe('Padrão foto.'),
+          fonte: z.enum(['pexels', 'pixabay', 'openverse', 'wikimedia']).optional().describe('Sem isto: Pexels ou Pixabay se houver chave; senão Openverse (foto) ou Wikimedia (vídeo).'),
+          orientacao: z.enum(['horizontal', 'vertical']).optional(),
+          quantidade: z.number().int().min(1).max(20).optional(),
+        },
+        async ({ busca, tipo = 'foto', fonte, orientacao, quantidade = 10 }) => {
+          try {
+            const cfg = carregar();
+            fonte ??= cfg.pexelsChave ? 'pexels' : cfg.pixabayChave ? 'pixabay' : tipo === 'video' ? 'wikimedia' : 'openverse';
+            const q = encodeURIComponent(busca);
+            const pegar = async (u, headers = {}) => {
+              const r = await fetch(u, { headers: { 'User-Agent': 'MovAi/1.0 (editor de video)', ...headers }, signal: AbortSignal.timeout(20000) });
+              if (!r.ok) throw new Error(`${new URL(u).host} respondeu ${r.status}${r.status === 401 || r.status === 403 ? ' (confira a chave nas Configurações)' : ''}`);
+              return r.json();
+            };
+            // O arquivo de vídeo mais perto de 1080 no lado menor, sem passar de 4K.
+            const melhorVideo = (arqs) => [...arqs].filter((a) => a.url).sort((a, b) => Math.abs(Math.min(a.w, a.h) - 1080) - Math.abs(Math.min(b.w, b.h) - 1080))[0];
+            let lista = [];
+            if (fonte === 'pexels') {
+              if (!cfg.pexelsChave) throw new Error('Sem chave do Pexels: o usuário precisa colar a chave em Configurações (grátis em pexels.com/api).');
+              const ori = orientacao ? `&orientation=${orientacao === 'horizontal' ? 'landscape' : 'portrait'}` : '';
+              if (tipo === 'video') {
+                const j = await pegar(`https://api.pexels.com/videos/search?per_page=${quantidade}&query=${q}${ori}`, { Authorization: cfg.pexelsChave });
+                lista = j.videos.map((v) => {
+                  const a = melhorVideo(v.video_files.map((f) => ({ url: f.link, w: f.width, h: f.height })));
+                  return { titulo: `Pexels ${v.id} de ${v.user?.name}`, largura: a?.w, altura: a?.h, duracao: v.duration, licenca: 'Licença Pexels (uso livre)', pagina: v.url, url: a?.url };
+                });
+              } else {
+                const j = await pegar(`https://api.pexels.com/v1/search?per_page=${quantidade}&query=${q}${ori}`, { Authorization: cfg.pexelsChave });
+                lista = j.photos.map((p) => ({ titulo: p.alt || `Pexels ${p.id}`, largura: p.width, altura: p.height, licenca: `Licença Pexels (uso livre), foto de ${p.photographer}`, pagina: p.url, url: p.src.large2x ?? p.src.original }));
+              }
+            } else if (fonte === 'pixabay') {
+              if (!cfg.pixabayChave) throw new Error('Sem chave do Pixabay: o usuário precisa colar a chave em Configurações (grátis em pixabay.com/api/docs).');
+              const ori = orientacao ? `&orientation=${orientacao}` : '';
+              if (tipo === 'video') {
+                const j = await pegar(`https://pixabay.com/api/videos/?key=${cfg.pixabayChave}&per_page=${Math.max(3, quantidade)}&q=${q}`);
+                lista = j.hits.map((v) => {
+                  const a = melhorVideo(Object.values(v.videos).map((f) => ({ url: f.url, w: f.width, h: f.height })));
+                  return { titulo: `Pixabay ${v.id}: ${v.tags}`, largura: a?.w, altura: a?.h, duracao: v.duration, licenca: 'Licença Pixabay (uso livre)', pagina: v.pageURL, url: a?.url };
+                });
+              } else {
+                const j = await pegar(`https://pixabay.com/api/?key=${cfg.pixabayChave}&image_type=photo&per_page=${Math.max(3, quantidade)}&q=${q}${ori}`);
+                lista = j.hits.map((p) => ({ titulo: `Pixabay ${p.id}: ${p.tags}`, largura: p.imageWidth, altura: p.imageHeight, licenca: 'Licença Pixabay (uso livre)', pagina: p.pageURL, url: p.largeImageURL }));
+              }
+            } else if (fonte === 'wikimedia') {
+              const filtro = tipo === 'video' ? ' filetype:video' : ' filetype:bitmap';
+              const j = await pegar(`https://commons.wikimedia.org/w/api.php?action=query&format=json&generator=search&gsrnamespace=6&gsrlimit=${quantidade}&gsrsearch=${encodeURIComponent(busca + filtro)}&prop=imageinfo&iiprop=url|size|extmetadata&iiurlwidth=1920`);
+              lista = Object.values(j.query?.pages ?? {}).map((p) => {
+                const ii = p.imageinfo?.[0] ?? {};
+                return { titulo: p.title.replace(/^File:/, ''), largura: ii.width, altura: ii.height, duracao: ii.duration, licenca: ii.extmetadata?.LicenseShortName?.value ?? '?', pagina: ii.descriptionurl, url: tipo === 'video' ? ii.url : ii.thumburl ?? ii.url };
+              });
+            } else {
+              if (tipo === 'video') throw new Error('O Openverse só tem fotos; para vídeo use pexels, pixabay ou wikimedia.');
+              const j = await pegar(`https://api.openverse.org/v1/images/?page_size=${quantidade}&q=${q}${orientacao ? `&aspect_ratio=${orientacao === 'horizontal' ? 'wide' : 'tall'}` : ''}`);
+              lista = j.results.map((r) => ({ titulo: r.title, largura: r.width, altura: r.height, licenca: `${r.license} ${r.license_version ?? ''}`.trim(), fonte: r.source, pagina: r.foreign_landing_url, url: r.url }));
+            }
+            // Os .ogv do Commons o app não abre: só os .webm.
+            lista = lista.filter((x) => x.url && !(fonte === 'wikimedia' && tipo === 'video' && !/\.webm(\?|$)/i.test(x.url)));
+            if (!lista.length) return { content: [{ type: 'text', text: `Nada encontrado em ${fonte}. Tente outras palavras (em inglês costuma achar mais) ou outra fonte.` }] };
+            return { content: [{ type: 'text', text: `${fonte}:\n` + lista.map((x, n) => `${n + 1}. ${x.titulo} — ${x.largura ?? '?'}x${x.altura ?? '?'}${x.duracao ? `, ${x.duracao} s` : ''}, ${x.licenca}${x.fonte ? `, ${x.fonte}` : ''}\n   página: ${x.pagina}\n   arquivo: ${x.url}`).join('\n') }] };
+          } catch (e) {
+            return { content: [{ type: 'text', text: 'A busca falhou: ' + e.message }], isError: true };
+          }
+        },
+      ),
+      tool(
+        'baixar_midia',
+        'Baixa uma foto ou um vídeo da internet (endereço direto do arquivo) para os materiais do projeto. Devolve o nome do arquivo para usar na timeline.',
+        { url: z.string().url(), nome: z.string().max(60).optional().describe('Nome curto, sem extensão (ex.: "corredor-por-do-sol").') },
+        async ({ url, nome }) => {
+          const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'movai-midia-'));
+          try {
+            onEvento({ tipo: 'acao', texto: `Baixando ${new URL(url).host}…` });
+            const resp = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130 Safari/537.36' }, redirect: 'follow', signal: AbortSignal.timeout(10 * 60 * 1000) });
+            if (!resp.ok) throw new Error(`o site respondeu ${resp.status}`);
+            const tipo = (resp.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
+            const ext = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp', 'image/gif': '.gif', 'video/mp4': '.mp4', 'video/quicktime': '.mov', 'video/webm': '.webm' }[tipo]
+              ?? (tipo === 'application/octet-stream' ? (path.extname(new URL(url).pathname).toLowerCase().match(/^\.(jpe?g|png|webp|mp4|mov|webm)$/)?.[0]) : null);
+            if (!ext) throw new Error(`o endereço não é foto nem vídeo (${tipo || 'tipo desconhecido'}). Use o endereço direto do arquivo, não o da página.`);
+            const dados = Buffer.from(await resp.arrayBuffer());
+            if (dados.length > 800 * 1024 * 1024) throw new Error('arquivo maior que 800 MB.');
+            const base = (nome || path.basename(new URL(url).pathname).replace(/\.[^.]*$/, '') || 'midia').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^\w-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'midia';
+            const arq = path.join(tmp, base + ext);
+            fs.writeFileSync(arq, dados);
+            const [m] = await importarParaProjeto(id, [arq]);
+            if (!m) throw new Error('o app não reconheceu o arquivo.');
+            onEvento({ tipo: 'materiais' });
+            return { content: [{ type: 'text', text: `Salvo nos materiais: ${m.arquivo} (${m.tipo}${m.largura ? `, ${m.largura}x${m.altura}` : ''}${m.duracao ? `, ${m.duracao.toFixed(1)} s` : ''}). Fonte: ${url}` }] };
+          } catch (e) {
+            return { content: [{ type: 'text', text: 'Não consegui baixar: ' + e.message }], isError: true };
+          } finally {
+            fs.rmSync(tmp, { recursive: true, force: true });
+          }
+        },
+      ),
+      tool(
+        'nova_timeline',
+        'Cria uma timeline nova no projeto com um áudio de narração, já transcrita e com BRIEFING.md, no estilo e formato da timeline aberta. Devolve o rótulo e a pasta para montar nela.',
+        {
+          audios: z.array(z.string()).min(1).max(10).describe('Arquivos de narração: nomes em assets/ ou caminhos completos. Vários viram uma narração só, na ordem.'),
+          rotulo: z.string().max(60).optional().describe('Nome da timeline. Sem isto, o nome do primeiro áudio.'),
+        },
+        async ({ audios, rotulo }) => {
+          try {
+            const atual = lerProjeto(id);
+            const caminhos = audios.map((a) => {
+              const noProjeto = path.join(caminhoAssets(id), path.basename(a));
+              if (fs.existsSync(noProjeto)) return noProjeto;
+              if (path.isAbsolute(a) && fs.existsSync(a)) return a;
+              throw new Error(`Não achei o áudio "${a}".`);
+            });
+            const nome = rotulo || path.basename(caminhos[0]).replace(/\.[^.]+$/, '');
+            const aviso = (l) => onEvento({ tipo: 'acao', texto: l });
+            const view = await novaTimeline(projetoDe(id), {
+              rotulo: nome, narracao: caminhos, estiloId: atual.estiloId, estiloTexto: atual.estiloTexto, engine: atual.engine, formato: atual.formato,
+            }, aviso);
+            let transcricao = null;
+            if (whisperDisponivel()) transcricao = await transcrever(view, aviso);
+            escreverBriefing(view, transcricao);
+            onEvento({ tipo: 'timelines' });
+            return { content: [{ type: 'text', text: `Timeline "${view.rotulo}" criada em ${relTimeline(view.id)}/ (${transcricao ? `transcrita, ${transcricao.segmentos.length} frases` : 'sem transcrição'}). Leia o BRIEFING.md dela e monte passando timeline: "${view.rotulo}".` }] };
           } catch (e) {
             return { content: [{ type: 'text', text: e.message }], isError: true };
           }
@@ -373,6 +553,7 @@ export async function conversar(id, mensagem, onEvento, { chat = false } = {}) {
         allowedTools: [
           'Read', 'Write', 'Edit', 'Glob', 'Grep', 'Bash', 'Skill',
           'mcp__studio__renderizar', 'mcp__studio__ver_quadros', 'mcp__studio__ver_materiais', 'mcp__studio__listar_pack', 'mcp__studio__usar_do_pack', 'mcp__studio__ver_referencia', 'mcp__studio__resumo_timeline', 'mcp__studio__editar_timeline', 'mcp__studio__gerar_legendas', 'mcp__studio__salvar_estilo',
+          'mcp__studio__transcrever', 'mcp__studio__nova_timeline', 'mcp__studio__buscar_midia', 'mcp__studio__baixar_midia', 'WebSearch', 'WebFetch',
         ],
         stderr: (d) => onEvento({ tipo: 'log', texto: d }),
       },

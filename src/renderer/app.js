@@ -1217,6 +1217,12 @@ api.aoAgente(async (e) => {
     case 'erro':
       addMsg('erro', e.texto);
       break;
+    case 'materiais':
+      if (TL.ativa()) TL.recarregar();
+      break;
+    case 'timelines':
+      carregarProjetos();
+      break;
     case 'estilo':
       addMsg('info', `Estilo "${e.nome}" salvo — já aparece na lista de estilos.`);
       recarregarEstilos();
@@ -1923,6 +1929,8 @@ const CAMPOS = {
   'cfg-modelo': 'modeloClaude',
   'cfg-esforco': 'esforcoClaude',
   'cfg-apikey': 'apiKey',
+  'cfg-pexels': 'pexelsChave',
+  'cfg-pixabay': 'pixabayChave',
   'cfg-lote': 'loteModo',
   'cfg-lote-max': 'loteMaximo',
   'cfg-workspace': 'workspaceDir',
@@ -2107,6 +2115,22 @@ function ligar() {
   $('#btn-cancelar').onclick = () => api.cancelar(estado.projetoId);
   $('#btn-abrir-pasta').onclick = () => api.abrirPasta(estado.projetoId);
   $('#form-chat').onsubmit = enviarChat;
+  // Arquivos soltos no chat entram nos materiais do projeto e o nome vai na mensagem, para pedir ao Claude
+  // ("transcreva", "faça uma timeline nova com este áudio").
+  areaDeSoltar($('#form-chat'), async (caminhos) => {
+    if (!caminhos.length || !estado.projetoId) return;
+    try {
+      const novos = await api.importarTimeline({ id: estado.projetoId, caminhos });
+      if (!novos?.length) return;
+      const caixa = $('#entrada-chat');
+      const nota = `[Arquivos enviados: ${novos.map((m) => m.arquivo).join(', ')}]`;
+      caixa.value = caixa.value.trim() ? `${caixa.value.trim()}\n${nota}` : `${nota}\n`;
+      caixa.focus();
+      if (TL.ativa()) TL.recarregar();
+    } catch (e) {
+      addMsg('erro', 'Não consegui trazer os arquivos: ' + e.message.split('\n').at(-1));
+    }
+  });
   $$('.atalhos button').forEach(
     (b) =>
       (b.onclick = () => {

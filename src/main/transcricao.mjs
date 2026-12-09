@@ -26,8 +26,17 @@ export async function transcrever(projeto, onLinha) {
   return resultado;
 }
 
+// O Whisper ocupa o processador inteiro: tudo o que transcreve (montagem, painel, chat) passa por esta fila.
+let cadeia = Promise.resolve();
+export function transcreverArquivo(entrada, onLinha, sinal) {
+  const r = cadeia.then(() => transcreverAgora(entrada, onLinha, sinal));
+  cadeia = r.catch(() => {});
+  return r;
+}
+
 // Transcreve qualquer áudio/vídeo e devolve { segmentos, palavras } sem gravar nada.
-export async function transcreverArquivo(entrada, onLinha, sinal) {
+async function transcreverAgora(entrada, onLinha, sinal) {
+  if (sinal?.aborted) throw new Error('Cancelado.');
   const s = carregar();
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cvs-whisper-'));
   const wav = path.join(tmp, 'narracao.wav');
@@ -44,6 +53,9 @@ export async function transcreverArquivo(entrada, onLinha, sinal) {
       '-f', wav,
       '-l', 'pt',
       '-t', String(Math.max(2, os.cpus().length - 2)),
+      // Sem isto o Whisper carrega o texto anterior de uma janela de 30 s para a outra e às vezes "pula" trechos
+      // inteiros (no Ranger de 09/12 sumiu dos 7 aos 30 s) e os tempos saem de 2 em 2 s.
+      '-mc', '0',
       '-pp',
       '-ojf',
       '-of', base,

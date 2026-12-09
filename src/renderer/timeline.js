@@ -3630,9 +3630,27 @@ const TL = (() => {
     pasta.textContent = '+ Importar pasta';
     pasta.title = 'Importa os materiais da pasta e das subpastas';
     pasta.onclick = async () => adicionarAoProjeto(await api.escolherPasta());
+    // Blocos (miniaturas) ou lista (uma linha por arquivo); a escolha fica guardada neste computador.
+    let vista = 'blocos';
+    try {
+      vista = localStorage.getItem('materiais-vista') === 'lista' ? 'lista' : 'blocos';
+    } catch {}
+    box.classList.toggle('lista', vista === 'lista');
+    const modo = document.createElement('button');
+    modo.className = 'materiais-modo';
+    modo.textContent = vista === 'lista' ? '▦' : '☰';
+    modo.title = vista === 'lista' ? 'Mostrar em blocos' : 'Mostrar em lista';
+    modo.onclick = () => {
+      try {
+        localStorage.setItem('materiais-vista', vista === 'lista' ? 'blocos' : 'lista');
+      } catch {}
+      const rolagem = box.scrollTop;
+      desenharMateriais();
+      box.scrollTop = rolagem;
+    };
     const botoes = document.createElement('div');
     botoes.className = 'materiais-botoes';
-    botoes.append(importar, pasta);
+    botoes.append(importar, pasta, modo);
     box.append(botoes);
     desenharProjeto();
     const cartao = (m) => {

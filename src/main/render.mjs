@@ -6,7 +6,7 @@ import { rodar, trabalhoPesado } from './proc.mjs';
 import { dirs, caminhoTimeline, caminhoAssets, caminhoCache, relTimeline, hyperframesBin, lerProjeto, gravarProjeto, carimbo, tipoDe } from './workspace.mjs';
 import { ENCODERS_GPU, encoderGpu, infoVideo, transcodificar, TONEMAP, TONEMAP_GPU } from './transcodificar.mjs';
 import { escreverModelo, lerTimelineDoRender as lerTimeline, lerTimelineConferida, validarTimeline } from './timeline.mjs';
-import { normalizarSaida, kbpsDe, argsVideo, limparNome } from './exportacao.mjs';
+import { normalizarSaida, kbpsDe, argsVideo, limparNome, etiquetaDeCor } from './exportacao.mjs';
 import { motivosSemFfmpeg, planoFfmpeg, prepararAuxiliares, trechosDeExportacao, recortarTimeline } from './exportar-ffmpeg.mjs';
 import { entradaDoRender } from './pacote-remotion.mjs';
 import { pararSegundoPlano } from './segundo-plano.mjs';
@@ -198,7 +198,8 @@ function escalaDoRender(projeto, resolucao) {
 // Tudo o que muda o resultado. Igual ao do último render, o arquivo já existente serve.
 // 2: LUT com intensidade corrigida no motor rápido e LUT nunca pelo Filmcraft (01/12).
 // 3: HDR no render do Remotion com o mesmo tone mapping da prévia e zoom centralizado no rápido (01/12).
-const VERSAO_EXPORT = 3;
+// 4: etiqueta de cor Rec.709 dentro do vídeo (01/12).
+const VERSAO_EXPORT = 4;
 function impressao(id, projeto, modo, formato, ext) {
   const dir = caminhoTimeline(id);
   // VERSAO_EXPORT muda quando o jeito de exportar muda o resultado: o "nada mudou" não devolve um vídeo feito antes.
@@ -525,7 +526,8 @@ async function exportarPeloFfmpeg(id, saida, { modo, codec, escala, semAudio, fp
     '-y', '-hide_banner', '-f', 'concat', '-safe', '0', '-i', lista, ...(som ? ['-i', som, '-map', '0:v', '-map', '1:a'] : ['-map', '0:v']),
     // Etiqueta de cor Rec.709 no contêiner (o codificador da placa não grava no vídeo): sem ela, alguns players e redes
     // podem ler outro espaço de cor e o vídeo pronto aparece com cores diferentes das da prévia.
-    '-c', 'copy', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709', '-color_range', 'tv',
+    // Também dentro do vídeo: os trechos pré-renderizados antes desta versão vieram sem.
+    '-c', 'copy', ...etiquetaDeCor(codec), '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709', '-color_range', 'tv',
     ...(ext === '.mp4' || ext === '.mov' ? ['-movflags', ext === '.mp4' ? '+faststart+write_colr' : '+write_colr'] : []), saida,
   ], { ...opts, cwd: trab, peso: [0.97, 1] });
 }

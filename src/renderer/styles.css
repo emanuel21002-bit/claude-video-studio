@@ -1404,3 +1404,13 @@ body.arrastando-valor, body.arrastando-valor * { cursor: ew-resize !important; u
 .tl-aninhada-seta { color: var(--fraco); font-size: 12px; }
 .tl-aninhada-fechar { margin-left: 4px; padding: 0 7px; font-size: 13px; line-height: 18px; background: transparent; border: none; color: var(--fraco); }
 .tl-aninhada-fechar:hover:not(:disabled) { color: var(--texto); background: #333; }
+
+/* Materiais: botão de blocos/lista e o modo lista (uma linha por arquivo). */
+.materiais-botoes { grid-template-columns: 1fr 1fr auto; }
+.inspetor .materiais-modo { width: auto; margin: 0; padding: 3px 9px; }
+#materiais.lista .materiais-grade { display: flex; flex-direction: column; gap: 2px; }
+#materiais.lista .material { display: grid; grid-template-columns: 44px 1fr auto auto; align-items: center; gap: 8px; border-radius: 4px; contain-intrinsic-size: auto 30px; }
+#materiais.lista .material-mini { width: 44px; height: 26px; aspect-ratio: auto; font-size: 12px; }
+#materiais.lista .material-nome { padding: 0; font-size: 12px; }
+#materiais.lista .material-info { padding: 0 6px 0 0; font-size: 11px; }
+#materiais.lista .material-trocar { position: static; }
