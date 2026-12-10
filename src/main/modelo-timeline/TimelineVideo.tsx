@@ -364,7 +364,8 @@ function Transicao({ plano, inicio, fps, children }: { plano: any; inicio: numbe
   if (!plano?.saindo && !plano?.entrando) return <>{children}</>;
   const agora = inicio + frame / fps;
   const f = agora < (plano.entrando?.fim ?? -Infinity) ? plano.entrando : plano.saindo;
-  if (!f || agora < f.ini || agora > f.fim) return <>{children}</>;
+  // Mesma árvore dentro e fora da transição: trocar o invólucro remontava o vídeo e a prévia piscava preto.
+  if (!f || agora < f.ini || agora > f.fim) return <AbsoluteFill>{children}</AbsoluteFill>;
   const p = Math.max(0, Math.min(1, (agora - f.ini) / Math.max(1 / fps, f.fim - f.ini)));
   const { estilo, cortina } = estiloTransicao(f.tr, f === plano.entrando ? 'entra' : 'sai', p, f.comPar);
   return (
