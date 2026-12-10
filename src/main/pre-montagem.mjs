@@ -111,6 +111,8 @@ function preAcabar(id, p, t, itens, duracao) {
     if (semBlocos() && fonte) {
       fs.mkdirSync(path.dirname(blocosAqui), { recursive: true });
       fs.copyFileSync(path.join(caminhoTimeline(fonte.vista.id), 'src', 'blocos.tsx'), blocosAqui);
+      const agora = new Date();
+      fs.utimesSync(blocosAqui, agora, agora); // a cópia mantém a data do original
       if (!semBlocos()) blocosDe = fonte.vista.rotulo;
     }
     if (semBlocos()) {
