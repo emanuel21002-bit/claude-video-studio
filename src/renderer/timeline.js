@@ -5097,6 +5097,25 @@ const TL = (() => {
           sub.classList.remove('para-esquerda');
           const r2 = li.getBoundingClientRect();
           if (r2.right + 220 > window.innerWidth) sub.classList.add('para-esquerda');
+          // E sobe o que for preciso para não passar do fim da janela (lista longa, como a de velocidades).
+          sub.style.top = '';
+          sub.style.maxHeight = '';
+          sub.style.overflowY = '';
+          requestAnimationFrame(() => {
+            const rs = sub.getBoundingClientRect();
+            if (!rs.height) return;
+            const margem = 6;
+            const alturaMax = window.innerHeight - margem * 2;
+            if (rs.height > alturaMax) {
+              sub.style.maxHeight = alturaMax + 'px';
+              sub.style.overflowY = 'auto';
+            }
+            const altura = Math.min(rs.height, alturaMax);
+            // Topo em relação ao item: o normal (-5) ou o que faz o fim caber, sem passar do topo da janela.
+            const topoItem = li.getBoundingClientRect().top;
+            const topo = Math.max(margem, Math.min(topoItem - 5, window.innerHeight - margem - altura));
+            sub.style.top = `${topo - topoItem}px`;
+          });
         });
       } else if (!e.desativado && e.acao) {
         li.addEventListener('click', () => {
