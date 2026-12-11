@@ -1418,3 +1418,9 @@ body.arrastando-valor, body.arrastando-valor * { cursor: ew-resize !important; u
 /* Narração na mesma página dos materiais. */
 .bloco-narracao, .bloco-narrados { margin-top: 22px; }
 .bloco-narracao .check { display: block; margin-top: 10px; }
+
+/* App, não página: nada vira seleção de texto (rótulos, ícones, botões); só os campos onde se digita. */
+body { user-select: none; -webkit-user-drag: none; }
+input, textarea, select, [contenteditable="true"], [contenteditable=""] { user-select: text; }
+.tempo-arrastavel { cursor: ew-resize; }
+.tempo-arrastavel:hover { color: var(--texto, #fff); }

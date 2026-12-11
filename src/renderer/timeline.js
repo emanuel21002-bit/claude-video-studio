@@ -2000,6 +2000,32 @@ const TL = (() => {
     el.addEventListener('pointercancel', aoSoltar);
   }
 
+  // Contador de tempo arrastável (como Escala e Volume): para os lados anda 1 quadro por pixel, com Shift 10.
+  function tempoArrastavel(el, ler, ir) {
+    el.classList.add('tempo-arrastavel');
+    el.title = 'Arraste para os lados para mudar o tempo (Shift: mais rápido)';
+    el.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      el.setPointerCapture(e.pointerId);
+      const x0 = e.clientX;
+      const t0 = ler();
+      const mover = (ev) => {
+        document.body.classList.add('arrastando-valor');
+        ir(t0 + ((ev.clientX - x0) * (ev.shiftKey ? 10 : 1)) / (s.t?.fps || 30));
+      };
+      const soltar = () => {
+        document.body.classList.remove('arrastando-valor');
+        el.removeEventListener('pointermove', mover);
+        el.removeEventListener('pointerup', soltar);
+        el.removeEventListener('pointercancel', soltar);
+      };
+      el.addEventListener('pointermove', mover);
+      el.addEventListener('pointerup', soltar);
+      el.addEventListener('pointercancel', soltar);
+    });
+  }
+
   function arrastarCursor(e) {
     s.arrastandoCursor = true;
     irPara(tempoDoEvento(e));
@@ -3120,6 +3146,10 @@ const TL = (() => {
       };
       window.addEventListener('pointermove', mover);
       window.addEventListener('pointerup', soltar);
+    });
+    tempoArrastavel(box.querySelector('.fonte-tempo'), tempoAtual, (t) => {
+      ir(t);
+      desenharFonte();
     });
     box.querySelectorAll('.fonte-botoes button, .fonte-acoes button[data-a]').forEach((b) => {
       b.onclick = () => acaoFonte(b.dataset.a);
@@ -5325,6 +5355,7 @@ const TL = (() => {
 
   function ligarControles() {
     qs('#tl-regua-linha').addEventListener('pointerdown', arrastarCursor);
+    tempoArrastavel(qs('#tl-tempo'), () => s.tempo, irPara);
     qs('#tl-tocar').onclick = tocarOuPausar;
     qs('#tl-inicio').onclick = () => irPara(0);
     qs('#tl-quadro').onclick = salvarQuadroAtual;
