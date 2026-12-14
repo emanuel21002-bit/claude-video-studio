@@ -600,7 +600,7 @@ body.redimensionando video, body.redimensionando .previa-host { pointer-events: 
 /* Seleção por retângulo na timeline */
 .tl-marquee { position: fixed; z-index: 50; pointer-events: none; border: 1px solid var(--acento-2); background: rgba(245, 184, 143, 0.16); }
 
-/* ==========================================================================
+/* ===================================================================
    Tema Filmcraft: cinza neutro, bordas finas, azul de destaque, cabeçalho de 38 px
    com a casinha à esquerda, as abas do app e o título no centro.
    ========================================================================== */
@@ -772,7 +772,7 @@ body.no-projeto .vista.editor.ativa { height: 100%; }
 .fonte-arrastar:active { cursor: grabbing; }
 
 
-/* ==========================================================================
+/* ===================================================================
    Editor em painéis encaixáveis (dock), como no Filmcraft
    ========================================================================== */
 .vista.editor.ativa { display: flex; flex-direction: column; gap: 0; padding: 0; overflow: hidden; background: #000; }
@@ -1436,3 +1436,23 @@ body.hftl-arrastando, body.hftl-arrastando * { cursor: grabbing !important; }
 .hftl.bloqueada .tl-barra button:not(#hftl-tocar):not(#hftl-inicio):not(#hftl-ajustar):not(#hftl-ima) { opacity: 0.45; pointer-events: none; }
 .hftl.bloqueada .hftl-item { cursor: default; }
 .tl-menu-atalho { color: var(--fraco); }
+
+/* Materiais: botão de blocos/lista e o modo lista (uma linha por arquivo). */
+.materiais-botoes { grid-template-columns: 1fr 1fr auto; }
+.inspetor .materiais-modo { width: auto; margin: 0; padding: 3px 9px; }
+#materiais.lista .materiais-grade { display: flex; flex-direction: column; gap: 2px; }
+#materiais.lista .material { display: grid; grid-template-columns: 44px 1fr auto auto; align-items: center; gap: 8px; border-radius: 4px; contain-intrinsic-size: auto 30px; }
+#materiais.lista .material-mini { width: 44px; height: 26px; aspect-ratio: auto; font-size: 12px; }
+#materiais.lista .material-nome { padding: 0; font-size: 12px; }
+#materiais.lista .material-info { padding: 0 6px 0 0; font-size: 11px; }
+#materiais.lista .material-trocar { position: static; }
+
+/* Narração na mesma página dos materiais. */
+.bloco-narracao, .bloco-narrados { margin-top: 22px; }
+.bloco-narracao .check { display: block; margin-top: 10px; }
+
+/* App, não página: nada vira seleção de texto (rótulos, ícones, botões); só os campos onde se digita. */
+body { user-select: none; -webkit-user-drag: none; }
+input, textarea, select, [contenteditable="true"], [contenteditable=""] { user-select: text; }
+.tempo-arrastavel { cursor: ew-resize; }
+.tempo-arrastavel:hover { color: var(--texto, #fff); }

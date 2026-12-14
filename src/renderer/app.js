@@ -434,6 +434,8 @@ async function excluirTimelineAtual() {
 // ---------- wizard ----------
 
 function irPasso(n) {
+  // A narração fica na mesma página dos materiais (não há mais passo 2).
+  if (n === 2) n = 1;
   // Só motion pula a narração: voltar do estilo leva aos materiais e desfaz a escolha.
   if (estado.soMotion && n < 3) {
     definirSoMotion(false);
@@ -761,7 +763,8 @@ async function adicionarMateriais(todos) {
 const EXT_VIDEO = /\.(mp4|mov|mkv|webm|avi|m4v|hevc)$/i;
 
 function atualizarProximoMateriais() {
-  $('#btn-ir-2').disabled = estado.materiais.length === 0 && estado.narrados.length === 0;
+  // Segue para o estilo com materiais (ou vídeos narrados) e com a narração resolvida: áudios, "sem narração" ou vídeos narrados.
+  $('#btn-ir-2').disabled = (estado.materiais.length === 0 && estado.narrados.length === 0) || (!estado.narracoes.length && !estado.semNarracao && !estado.narrados.length);
   $('#btn-narrado-video').disabled = !estado.materiais.some((c) => EXT_VIDEO.test(c));
 }
 
@@ -864,7 +867,7 @@ function renderNarracao() {
   });
   $('#drop-narracao').hidden = estado.semNarracao;
   $('#narracao-escolhida').hidden = estado.semNarracao;
-  $('#btn-ir-3').disabled = !estado.narracoes.length && !estado.semNarracao;
+  atualizarProximoMateriais();
   atualizarBotaoCriar();
 }
 
@@ -1074,7 +1077,8 @@ async function abrirProjeto(id) {
   (estado.pastasAbertas ??= new Set()).add(p.grupo?.id ?? p.id);
   mostrarVista('editor');
   $('#topo-titulo').textContent = p.grupo?.nome ?? p.nome;
-  await TL.fechar();
+  // Com timeline, a tela fica como está até a nova abrir (TL.abrir troca sem esconder nada).
+  if (!p.timeline) await TL.fechar();
   $('#ed-nome').textContent = p.nome;
   $('#ed-info').textContent = `${p.estiloNome} · ${p.engine === 'remotion' ? 'Remotion' : 'HyperFrames'} · ${p.largura}x${p.altura}`;
   // No editor compacto a linha de informações fica escondida: aparece ao passar o mouse no nome.
@@ -1082,7 +1086,11 @@ async function abrirProjeto(id) {
   $('#mensagens').innerHTML = '';
   estado.rotulo = p.rotulo;
   for (const m of p.chat) addMsg(m.de, m.texto, m.tl);
-  if (p.renders[0]) mostrarVideo(p.renders[0].preview ?? p.renders[0].arquivo);
+  if (p.timeline) {
+    // Só carrega o render no player escondido; a prévia ao vivo continua na frente.
+    if (p.renders[0]) $('#player').src = urlArquivo(p.renders[0].preview ?? p.renders[0].arquivo) + '?t=' + Date.now();
+    else $('#player').removeAttribute('src');
+  } else if (p.renders[0]) mostrarVideo(p.renders[0].preview ?? p.renders[0].arquivo);
   else {
     $('#player').removeAttribute('src');
     $('#player-vazio').hidden = false;
@@ -1217,6 +1225,12 @@ api.aoAgente(async (e) => {
       break;
     case 'erro':
       addMsg('erro', e.texto);
+      break;
+    case 'materiais':
+      if (TL.ativa()) TL.recarregar();
+      break;
+    case 'timelines':
+      carregarProjetos();
       break;
     case 'estilo':
       addMsg('info', `Estilo "${e.nome}" salvo — já aparece na lista de estilos.`);
@@ -1925,7 +1939,10 @@ function ligarDecupar() {
 const CAMPOS = {
   'cfg-modelo': 'modeloClaude',
   'cfg-esforco': 'esforcoClaude',
+  'cfg-modelo-ajustes': 'modeloAjustes',
   'cfg-apikey': 'apiKey',
+  'cfg-pexels': 'pexelsChave',
+  'cfg-pixabay': 'pixabayChave',
   'cfg-lote': 'loteModo',
   'cfg-lote-max': 'loteMaximo',
   'cfg-workspace': 'workspaceDir',
@@ -1950,6 +1967,10 @@ function preencherModelos() {
     sel.replaceChildren(...lista.map(([v, t]) => new Option(t, v)));
     sel.value = atual ?? MODELOS[0][0];
   }
+  const aj = estado.config?.modeloAjustes ?? 'claude-sonnet-5-5';
+  const listaAj = [['', 'O mesmo da montagem'], ...MODELOS, ...(aj && !MODELOS.some(([v]) => v === aj) ? [[aj, aj]] : [])];
+  $('#cfg-modelo-ajustes').replaceChildren(...listaAj.map(([v, t]) => new Option(t, v)));
+  $('#cfg-modelo-ajustes').value = aj;
 }
 
 const ESFORCOS = [
@@ -2064,12 +2085,6 @@ function ligar() {
   areaDeSoltar($('#drop-referencia'), adicionarReferencias);
   $('#btn-sel-audio-instrucao').onclick = async () => adicionarAudiosInstrucao(await api.escolher({ tipo: 'audioInstrucao', multiplos: true }));
   areaDeSoltar($('#drop-audio-instrucao'), adicionarAudiosInstrucao);
-  $('#btn-pular-narracao').onclick = () => {
-    estado.semNarracao = true;
-    $('#sem-narracao').checked = true;
-    renderNarracao();
-    irPasso(3);
-  };
   $('#btn-novo').onclick = novoVideo;
   $('#btn-config').onclick = abrirConfig;
   $('#pill-claude').onclick = () => (estado.ambiente?.claude.conectado ? abrirConfig() : entrarClaude());
@@ -2088,7 +2103,7 @@ function ligar() {
   areaDeSoltar($('#drop-narrados'), adicionarNarrados);
   // Com vídeos já narrados na lista, "Próximo" segue direto para o estilo.
   $('#btn-ir-2').onclick = () => {
-    if (!estado.narrados.length) return irPasso(2);
+    if (!estado.narrados.length) return irPasso(3);
     estado.narradoNoVideo = true;
     estado.semNarracao = true;
     $('#sem-narracao').checked = true;
@@ -2110,6 +2125,22 @@ function ligar() {
   $('#btn-cancelar').onclick = () => api.cancelar(estado.projetoId);
   $('#btn-abrir-pasta').onclick = () => api.abrirPasta(estado.projetoId);
   $('#form-chat').onsubmit = enviarChat;
+  // Arquivos soltos no chat entram nos materiais do projeto e o nome vai na mensagem, para pedir ao Claude
+  // ("transcreva", "faça uma timeline nova com este áudio").
+  areaDeSoltar($('#form-chat'), async (caminhos) => {
+    if (!caminhos.length || !estado.projetoId) return;
+    try {
+      const novos = await api.importarTimeline({ id: estado.projetoId, caminhos });
+      if (!novos?.length) return;
+      const caixa = $('#entrada-chat');
+      const nota = `[Arquivos enviados: ${novos.map((m) => m.arquivo).join(', ')}]`;
+      caixa.value = caixa.value.trim() ? `${caixa.value.trim()}\n${nota}` : `${nota}\n`;
+      caixa.focus();
+      if (TL.ativa()) TL.recarregar();
+    } catch (e) {
+      addMsg('erro', 'Não consegui trazer os arquivos: ' + e.message.split('\n').at(-1));
+    }
+  });
   $$('.atalhos button').forEach(
     (b) =>
       (b.onclick = () => {

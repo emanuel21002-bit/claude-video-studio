@@ -6,6 +6,8 @@ import { lerProjeto, caminhoProjeto, caminhoAssets } from './workspace.mjs';
 
 // As transcrições dos áudios dos vídeos ficam em projetos/<projeto>/transcricoes/<arquivo>.json, uma vez para o projeto todo.
 const pasta = (id) => path.join(caminhoProjeto(id), 'transcricoes');
+// Versão 2: o Whisper roda sem carregar contexto (-mc 0); as de antes pulavam trechos inteiros e são refeitas.
+const VERSAO = 2;
 const arquivoDe = (id, material) => path.join(pasta(id), material.replace(/[\\/:*?"<>|]/g, '_') + '.json');
 
 // { arquivo -> resumo } do que já foi transcrito; o que mudou no disco desde então (mtime) volta como desatualizado.
@@ -16,7 +18,7 @@ export function listarTranscricoes(id) {
     try {
       const t = JSON.parse(fs.readFileSync(arquivoDe(id, m.arquivo), 'utf8'));
       const atual = fs.statSync(path.join(assets, m.arquivo)).mtimeMs;
-      lista[m.arquivo] = { ...t.resumo, desatualizada: Math.abs(atual - t.mtime) > 1 };
+      lista[m.arquivo] = { ...t.resumo, desatualizada: Math.abs(atual - t.mtime) > 1 || t.versao !== VERSAO };
     } catch {
       /* ainda não transcrito */
     }
@@ -32,7 +34,7 @@ export async function transcreverVideo(id, material, onLinha, sinal) {
   fs.mkdirSync(pasta(id), { recursive: true });
   fs.writeFileSync(
     arquivoDe(id, material.arquivo),
-    JSON.stringify({ arquivo: material.arquivo, mtime: fs.statSync(origem).mtimeMs, duracao: material.duracao, resumo, ...limpa }, null, 2),
+    JSON.stringify({ versao: VERSAO, arquivo: material.arquivo, mtime: fs.statSync(origem).mtimeMs, duracao: material.duracao, resumo, ...limpa }, null, 2),
   );
   return resumo;
 }
@@ -41,7 +43,7 @@ export async function transcreverVideo(id, material, onLinha, sinal) {
 export function transcricaoDoArquivo(id, arquivo) {
   try {
     const t = JSON.parse(fs.readFileSync(arquivoDe(id, arquivo), 'utf8'));
-    return Math.abs(fs.statSync(path.join(caminhoAssets(id), arquivo)).mtimeMs - t.mtime) <= 1 ? t : null;
+    return t.versao === VERSAO && Math.abs(fs.statSync(path.join(caminhoAssets(id), arquivo)).mtimeMs - t.mtime) <= 1 ? t : null;
   } catch {
     return null;
   }

@@ -139,6 +139,13 @@ export async function renderizarCamadaMotor(id, t, { q0, q1, indice, saida, onLi
       let erroFf = '';
       proc.stderr.on('data', (d) => (erroFf += d));
       const fim = new Promise((ok, falha) => proc.on('close', (c) => (c === 0 ? ok() : falha(new Error(`ffmpeg do motor saiu com ${c}: ${erroFf.slice(-300)}`)))));
+      fim.catch(() => {});
+      // ffmpeg encerrado no meio (cancelado ao editar de novo, ou erro): escrever nele dava EPIPE sem tratamento, e o
+      // Electron mostrava "A JavaScript error occurred in the main process". Agora o erro vira uma falha normal do motor.
+      let erroEscrita = null;
+      proc.stdin.on('error', (e) => (erroEscrita = e));
+      proc.on('error', (e) => (erroEscrita = e));
+      const fechado = () => erroEscrita || proc.exitCode != null || proc.killed;
       let ultimo = -1;
       let buf = null;
       for (let f = de; f < ate; f++) {
@@ -149,7 +156,12 @@ export async function renderizarCamadaMotor(id, t, { q0, q1, indice, saida, onLi
           ultimo = rep;
           desenhados++;
         }
-        if (!proc.stdin.write(buf)) await new Promise((ok) => proc.stdin.once('drain', ok));
+        if (sinal?.aborted) throw new Error('Render cancelado.');
+        if (fechado()) throw new Error(`o ffmpeg do motor parou: ${String(erroEscrita?.message ?? erroFf.slice(-200))}`);
+        if (!proc.stdin.write(buf)) await new Promise((ok) => {
+          proc.stdin.once('drain', ok);
+          proc.once('close', ok);
+        });
         feitos++;
         if (feitos % 120 === 0) onLinha?.(`Motor próprio: ${feitos} de ${total} quadros`);
       }

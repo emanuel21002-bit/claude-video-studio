@@ -92,13 +92,12 @@
         <!-- Assistente de criação -->
         <section id="v-wizard" class="vista">
           <ol class="passos">
-            <li data-passo="1">Materiais</li>
-            <li data-passo="2">Narração</li>
+            <li data-passo="1">Materiais e narração</li>
             <li data-passo="3">Estilo</li>
           </ol>
 
           <div class="passo" data-passo="1">
-            <h1>Materiais do vídeo</h1>
+            <h1>Materiais e narração</h1>
             <p class="sub">Vídeos, fotos, logo e trilha. Arraste para cá ou selecione.</p>
             <div id="drop-materiais" class="drop">
               <div class="drop-txt">Solte arquivos ou pastas aqui</div>
@@ -108,9 +107,22 @@
               </div>
             </div>
             <div id="grade-materiais" class="grade-materiais"></div>
+            <div class="bloco bloco-narracao">
+              <span>Narração</span>
+              <p class="sub">Cada narração vira um vídeo, com os mesmos materiais. Uma pasta é uma narração: os áudios dela são um roteiro só, unidos na ordem dos nomes.</p>
+              <div id="drop-narracao" class="drop compacto">
+                <div class="drop-txt">Solte as pastas ou os áudios da narração aqui</div>
+                <div class="linha-botoes">
+                  <button type="button" id="btn-sel-pastas-narracao">Selecionar pastas</button>
+                  <button type="button" id="btn-sel-narracao">Selecionar áudios</button>
+                </div>
+              </div>
+              <div id="narracao-escolhida" class="narracao-escolhida"></div>
+              <label class="check"><input type="checkbox" id="sem-narracao" /> Sem narração separada: o próprio vídeo já é narrado (ou não tem narração)</label>
+            </div>
             <div class="bloco bloco-narrados">
               <span>Vídeos já narrados (opcional)</span>
-              <p class="sub">Vídeos com a fala no próprio áudio, como uma pessoa falando para a câmera. Cada vídeo vira uma timeline, e a narração dispensa a próxima etapa. Os materiais acima servem de cobertura.</p>
+              <p class="sub">Vídeos com a fala no próprio áudio, como uma pessoa falando para a câmera. Cada vídeo vira uma timeline e dispensa a narração acima. Os materiais acima servem de cobertura.</p>
               <div id="drop-narrados" class="drop compacto">
                 <div class="drop-txt">Solte os vídeos ou pastas aqui</div>
                 <div class="linha-botoes">
@@ -131,29 +143,8 @@
             <div class="rodape-passo">
               <button id="btn-so-motion" title="Sem vídeos, fotos nem áudio: o Claude cria tudo em animação">Só motion, sem materiais nem áudio →</button>
               <div class="linha-botoes">
-                <button id="btn-narrado-video" disabled title="O vídeo já tem a fala no próprio áudio (pessoa falando para a câmera): pula a etapa de narração e vai direto para o estilo">Vídeo já narrado (falando para a câmera) →</button>
-                <button class="primario" data-ir="2" id="btn-ir-2" disabled>Próximo →</button>
-              </div>
-            </div>
-          </div>
-
-          <div class="passo" data-passo="2">
-            <h1>Narração</h1>
-            <p class="sub">Cada narração vira um vídeo, com os mesmos materiais. Uma pasta é uma narração: os áudios dela são um roteiro só, unidos na ordem dos nomes.</p>
-            <div id="drop-narracao" class="drop">
-              <div class="drop-txt">Solte as pastas ou os áudios aqui</div>
-              <div class="linha-botoes">
-                <button id="btn-sel-pastas-narracao">Selecionar pastas</button>
-                <button id="btn-sel-narracao">Selecionar áudios</button>
-              </div>
-            </div>
-            <div id="narracao-escolhida" class="narracao-escolhida"></div>
-            <label class="check"><input type="checkbox" id="sem-narracao" /> Pular a narração: o próprio vídeo já é narrado (ou não tem narração)</label>
-            <div class="rodape-passo">
-              <button data-ir="1">← Voltar</button>
-              <div class="linha-botoes">
-                <button id="btn-pular-narracao" title="Segue sem narração separada, por exemplo quando o vídeo já vem narrado">Pular narração →</button>
-                <button class="primario" data-ir="3" id="btn-ir-3" disabled>Próximo →</button>
+                <button id="btn-narrado-video" disabled title="O vídeo já tem a fala no próprio áudio (pessoa falando para a câmera): segue sem narração separada, direto para o estilo">Vídeo já narrado (falando para a câmera) →</button>
+                <button class="primario" data-ir="3" id="btn-ir-2" disabled>Próximo →</button>
               </div>
             </div>
           </div>
@@ -211,7 +202,7 @@
             </label>
             <label class="check"><input type="checkbox" id="salvar-estilo" /> Depois de montar, o Claude salva este estilo como preset para os próximos vídeos</label>
             <div class="rodape-passo">
-              <button data-ir="2">← Voltar</button>
+              <button data-ir="1">← Voltar</button>
               <button class="primario" id="btn-criar">Criar vídeo com o Claude</button>
             </div>
           </div>
@@ -698,11 +689,20 @@
         <label>Modelo do Claude
           <select id="cfg-modelo"></select>
         </label>
+        <label>Modelo dos ajustes (pedidos no chat depois da montagem; um mais barato gasta bem menos)
+          <select id="cfg-modelo-ajustes"></select>
+        </label>
         <label>Esforço do modelo
           <select id="cfg-esforco"></select>
         </label>
         <label>Chave de API da Anthropic (opcional — se vazio, usa o login da sua conta Claude)
           <input id="cfg-apikey" type="password" placeholder="sk-ant-…" />
+        </label>
+        <label>Chave da API do Pexels (opcional — grátis em pexels.com/api; deixa o Claude buscar fotos e vídeos de lá)
+          <input id="cfg-pexels" type="password" />
+        </label>
+        <label>Chave da API do Pixabay (opcional — grátis em pixabay.com/api/docs)
+          <input id="cfg-pixabay" type="password" />
         </label>
         <label>Montagem das timelines de um lote
           <select id="cfg-lote">

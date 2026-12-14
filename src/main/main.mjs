@@ -19,6 +19,7 @@ import { conferir, trechosSemAudio } from './conferir-nucleo.mjs';
 import { whisperDisponivel, transcrever, transcreverArquivo } from './transcricao.mjs';
 import { listarTranscricoes, transcreverVideo } from './transcricao-video.mjs';
 import { transcreverTimeline, lerTranscricaoDaTimeline } from './transcricao-timeline.mjs';
+import { aplicarPreMontagem } from './pre-montagem.mjs';
 import { agendarSegundoPlano, pararSegundoPlano } from './segundo-plano.mjs';
 import { iniciarPontePremiere, instalarPainelPremiere, configurarPremiere, notificarPremiere, aoTerminarMontagem } from './premiere.mjs';
 import { fontesDoSistema, minhasFontes, adicionarFontes, removerFonte, prepararFonte } from './fontes.mjs';
@@ -239,7 +240,7 @@ function registrarChat(id, item) {
 
 // Com { chat: true } é o chat único do projeto: os eventos levam as timelines do projeto (ids) e o nome da timeline
 // aberta (tl), para a tela travar todas enquanto o Claude trabalha e mostrar onde cada resposta se aplica.
-function turnoClaude(id, mensagem, { chat = false } = {}) {
+function turnoClaude(id, mensagem, { chat = false, tarefa } = {}) {
   const extra = chat ? { chat: true, ids: timelinesDoProjeto(id).map((t) => t.id), tl: lerProjeto(id).rotulo } : {};
   enviar('agente', { id, tipo: 'inicio', ...extra });
   return conversar(id, mensagem, (e) => {
@@ -247,7 +248,7 @@ function turnoClaude(id, mensagem, { chat = false } = {}) {
     if (e.tipo === 'acao') registrarChat(id, { de: 'acao', texto: e.texto });
     if (e.tipo === 'erro') registrarChat(id, { de: 'erro', texto: e.texto });
     enviar('agente', { id, ...extra, ...e });
-  }, { chat }).finally(() => enviar('agente', { id, tipo: 'parado', ...extra }));
+  }, { chat, tarefa }).finally(() => enviar('agente', { id, tipo: 'parado', ...extra }));
 }
 
 // ---------- fila de montagem ----------
@@ -339,6 +340,16 @@ async function montarProjeto(id) {
     }
   }
   escreverBriefing(projeto, transcricao, instrucoes);
+  // Pré-montagem sem o Claude: a V1 já sai cortada no ritmo da fala, e ele só refina (gasta bem menos crédito).
+  let preMontagem = null;
+  if (transcricao) {
+    try {
+      preMontagem = aplicarPreMontagem(id);
+      if (preMontagem) enviar('agente', { id, tipo: 'preparo', texto: 'Pré-montagem: ' + preMontagem });
+    } catch (e) {
+      enviar('agente', { id, tipo: 'log', texto: 'Pré-montagem falhou: ' + e.message });
+    }
+  }
   preparando.delete(id);
   if (desistidos.delete(id)) {
     enviar('agente', { id, tipo: 'parado' });
@@ -348,7 +359,7 @@ async function montarProjeto(id) {
   delete atual.pendente;
   gravarProjeto(atual);
   registrarChat(id, { de: 'usuario', texto: 'Monte o vídeo a partir do briefing.' });
-  await turnoClaude(id, primeiraMensagem(atual, pendente.salvarEstilo, (carregar().loteModo ?? 'depois-da-primeira') === 'todos' ? null : pendente.referencia));
+  await turnoClaude(id, primeiraMensagem(atual, pendente.salvarEstilo, (carregar().loteModo ?? 'depois-da-primeira') === 'todos' ? null : pendente.referencia, preMontagem), { tarefa: 'montagem' });
 }
 
 // Um projeto só, com os materiais uma vez; uma timeline por narração (sem narração ou só motion, uma timeline).

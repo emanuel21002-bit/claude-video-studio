@@ -400,45 +400,103 @@ const TL = (() => {
 
   // Só remonta o player se o código da composição mudou; dados novos entram sem interromper.
   async function montarPrevia() {
+    const idAberto = s.id;
     let info;
+    let pacote;
     try {
-      info = await api.previaTimeline(s.id);
+      info = await api.previaTimeline(idAberto);
+      if (s.id !== idAberto) return;
+      if (s.previa && s.versaoPrevia === info.versao) {
+        atualizarPrevia();
+        return;
+      }
+      pacote = await carregarPacote(info);
     } catch (e) {
+      if (s.id !== idAberto) return;
+      // A prévia que ficou na tela é de outra timeline: não pode passar por esta.
+      if (!s.previa) {
+        desmontarPrevia();
+        qs('#previa-host').innerHTML = '';
+      }
       avisar('A prévia não compilou: ' + e.message.split('\n')[0]);
       return;
     }
-    if (s.previa && s.versaoPrevia === info.versao) {
-      atualizarPrevia();
-      return;
-    }
-    desmontarPrevia();
-    s.versaoPrevia = info.versao;
-    const host = qs('#previa-host');
-    host.innerHTML = '';
-    const idAberto = s.id;
-    const pacote = await carregarPacote(info);
     if (s.id !== idAberto) return;
+    guardarPreviaNaTela();
+    s.versaoPrevia = info.versao;
     s.proxies = Object.fromEntries(Object.entries(info.proxies).map(([a, c]) => [a, c && urlArquivo(c)]));
+    for (const [a, m] of Object.entries(s.midia)) if (m.proxy && !s.proxies[a]) s.proxies[a] = urlArquivo(m.proxy);
     s.pastaAssets = info.assets;
     desenharMateriais();
+    const host = qs('#previa-host');
     const raiz = document.createElement('div');
     raiz.className = 'previa-raiz';
-    host.append(raiz);
-    s.previa = pacote.montar(raiz, {
+    // Com outra prévia na tela, a nova carrega invisível por baixo e só aparece quando já tem imagem.
+    // Vai antes no HTML para a caixa de transformar medir a nova.
+    if (s.previaAntiga) {
+      raiz.style.cssText = 'position:absolute;inset:0;opacity:0';
+      host.prepend(raiz);
+    } else host.replaceChildren(raiz);
+    const nova = pacote.montar(raiz, {
       timeline: clonar(s.t),
       baseAssets: urlArquivo(info.assets) + '/',
       proxies: s.proxies,
       frameInicial: Math.round(s.tempo * fps()),
       aoQuadro: (f) => {
+        if (s.previa !== nova) return;
         s.tempo = f / fps();
         desenharCursor();
       },
       aoTocar: (t) => {
+        if (s.previa !== nova) return;
         s.tocando = t;
         agendarCaixa();
         qs('#tl-tocar').textContent = t ? '❚❚' : '▶';
       },
     });
+    nova.el = raiz;
+    s.previa = nova;
+    if (s.previaAntiga) revelarQuandoTiverImagem(nova);
+  }
+
+  // A prévia que está na tela passa a ser a "antiga", parada, até a próxima ter imagem. Enquanto há uma antiga,
+  // s.previa é a que ainda está invisível: numa segunda troca antes disso, ela é descartada.
+  function guardarPreviaNaTela() {
+    if (!s.previa) return;
+    if (s.previaAntiga) {
+      s.previa.desmontar();
+      s.previa.el.remove();
+    } else {
+      s.previa.ref.current?.pausar();
+      s.previaAntiga = s.previa;
+    }
+    s.previa = null;
+    s.versaoPrevia = null;
+  }
+
+  const ESPERA_IMAGEM_MS = 1500; // um arquivo que não carrega não pode segurar a prévia antiga para sempre
+
+  function revelarQuandoTiverImagem(nova) {
+    const limite = performance.now() + ESPERA_IMAGEM_MS;
+    let prontos = 0;
+    const conferir = () => {
+      if (s.previa !== nova) return;
+      const pronta = nova.el.querySelector('[data-comp-raiz]')
+        && [...nova.el.querySelectorAll('video')].every((v) => v.error || (v.readyState >= 2 && !v.seeking))
+        && [...nova.el.querySelectorAll('img')].every((i) => i.complete);
+      prontos = pronta ? prontos + 1 : 0;
+      // Dois quadros seguidos prontos: o primeiro ainda pode não ter sido pintado.
+      if (prontos < 2 && performance.now() < limite) {
+        requestAnimationFrame(conferir);
+        return;
+      }
+      s.previaAntiga?.desmontar();
+      s.previaAntiga?.el.remove();
+      s.previaAntiga = null;
+      nova.el.style.cssText = '';
+      agendarCaixa();
+    };
+    requestAnimationFrame(conferir);
   }
 
   // ---------- caixa de transformar na prévia (como o Monitor de programa do Premiere) ----------
@@ -658,6 +716,8 @@ const TL = (() => {
   function desmontarPrevia() {
     s.previa?.desmontar();
     s.previa = null;
+    s.previaAntiga?.desmontar();
+    s.previaAntiga = null;
   }
 
   // O cursor anda na hora; o player busca no máximo uma vez por quadro, sempre a posição mais recente.
@@ -722,6 +782,7 @@ const TL = (() => {
     obsMiniaturas.disconnect();
     box.innerHTML = '';
     for (const trilha of ordemNaTela()) box.append(desenharTrilha(trilha));
+    pintarTirasVisiveis(box);
     desenharCursor();
     desenharInspetor();
     qs('#tl-desfazer').disabled = !s.desfazer.length || s.bloqueada;
@@ -1027,6 +1088,21 @@ const TL = (() => {
 
   // A miniatura de um arquivo ficou pronta: entra nos clipes dele e no cartão, sem redesenhar a timeline.
   // Redesenhar a cada arquivo também soltaria um clipe que o usuário estivesse arrastando.
+  // As miniaturas que já estão à vista são pintadas na hora: o observador só avisa depois de a tela ser pintada, e a
+  // cada redesenho (troca de timeline, por exemplo) a trilha piscava vazia.
+  function pintarTirasVisiveis(box) {
+    const area = qs('#tl-corpo').getBoundingClientRect();
+    const visiveis = [...box.querySelectorAll('.tl-item')].filter((el) => {
+      if (!el.pintarTira) return false;
+      const r = el.getBoundingClientRect();
+      return r.width && r.right > area.left - 600 && r.left < area.right + 600 && r.bottom > area.top && r.top < area.bottom;
+    });
+    for (const el of visiveis) {
+      obsMiniaturas.unobserve(el);
+      el.pintarTira();
+    }
+  }
+
   function pintarMidia(arquivo) {
     for (const tr of s.t.trilhas) {
       for (const item of tr.itens) {
@@ -1922,6 +1998,32 @@ const TL = (() => {
     el.addEventListener('pointermove', aoMover);
     el.addEventListener('pointerup', aoSoltar);
     el.addEventListener('pointercancel', aoSoltar);
+  }
+
+  // Contador de tempo arrastável (como Escala e Volume): para os lados anda 1 quadro por pixel, com Shift 10.
+  function tempoArrastavel(el, ler, ir) {
+    el.classList.add('tempo-arrastavel');
+    el.title = 'Arraste para os lados para mudar o tempo (Shift: mais rápido)';
+    el.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      el.setPointerCapture(e.pointerId);
+      const x0 = e.clientX;
+      const t0 = ler();
+      const mover = (ev) => {
+        document.body.classList.add('arrastando-valor');
+        ir(t0 + ((ev.clientX - x0) * (ev.shiftKey ? 10 : 1)) / (s.t?.fps || 30));
+      };
+      const soltar = () => {
+        document.body.classList.remove('arrastando-valor');
+        el.removeEventListener('pointermove', mover);
+        el.removeEventListener('pointerup', soltar);
+        el.removeEventListener('pointercancel', soltar);
+      };
+      el.addEventListener('pointermove', mover);
+      el.addEventListener('pointerup', soltar);
+      el.addEventListener('pointercancel', soltar);
+    });
   }
 
   function arrastarCursor(e) {
@@ -3045,6 +3147,10 @@ const TL = (() => {
       window.addEventListener('pointermove', mover);
       window.addEventListener('pointerup', soltar);
     });
+    tempoArrastavel(box.querySelector('.fonte-tempo'), tempoAtual, (t) => {
+      ir(t);
+      desenharFonte();
+    });
     box.querySelectorAll('.fonte-botoes button, .fonte-acoes button[data-a]').forEach((b) => {
       b.onclick = () => acaoFonte(b.dataset.a);
     });
@@ -3554,9 +3660,27 @@ const TL = (() => {
     pasta.textContent = '+ Importar pasta';
     pasta.title = 'Importa os materiais da pasta e das subpastas';
     pasta.onclick = async () => adicionarAoProjeto(await api.escolherPasta());
+    // Blocos (miniaturas) ou lista (uma linha por arquivo); a escolha fica guardada neste computador.
+    let vista = 'blocos';
+    try {
+      vista = localStorage.getItem('materiais-vista') === 'lista' ? 'lista' : 'blocos';
+    } catch {}
+    box.classList.toggle('lista', vista === 'lista');
+    const modo = document.createElement('button');
+    modo.className = 'materiais-modo';
+    modo.textContent = vista === 'lista' ? '▦' : '☰';
+    modo.title = vista === 'lista' ? 'Mostrar em blocos' : 'Mostrar em lista';
+    modo.onclick = () => {
+      try {
+        localStorage.setItem('materiais-vista', vista === 'lista' ? 'blocos' : 'lista');
+      } catch {}
+      const rolagem = box.scrollTop;
+      desenharMateriais();
+      box.scrollTop = rolagem;
+    };
     const botoes = document.createElement('div');
     botoes.className = 'materiais-botoes';
-    botoes.append(importar, pasta);
+    botoes.append(importar, pasta, modo);
     box.append(botoes);
     desenharProjeto();
     const cartao = (m) => {
@@ -4316,7 +4440,7 @@ const TL = (() => {
   }
 
   const numeroBr = (n, casas) => n.toLocaleString('pt-BR', { minimumFractionDigits: casas, maximumFractionDigits: casas, useGrouping: false });
-  const lerNumero = (txt) => Number(String(txt).trim().replace(/\s|%|°|s$/g, '').replace(',', '.'));
+  const lerNumero = (txt) => Number(String(txt).trim().replace(/\s|%|°|dB$|s$/gi, '').replace(',', '.'));
 
   // paraTela/deTela convertem entre o valor guardado e o mostrado; arraste é quanto muda por pixel.
   function formatoDe(caminho, tipo, passo) {
@@ -4327,6 +4451,15 @@ const TL = (() => {
     if (caminho === 'escala') return { paraTela: (v) => v * 100, deTela: (n) => Math.max(0, Math.round(n * 10) / 1000), casas: 1, unidade: '', arraste: 0.5 };
     if (caminho === 'velocidade') return { paraTela: (v) => v * 100, deTela: (n) => Math.max(0.05, Math.round(n * 10) / 1000), casas: 1, unidade: ' %', arraste: 0.5 };
     if (caminho === 'rotacao') return { paraTela: (v) => v, deTela: (n) => Math.round(n * 10) / 10, casas: 1, unidade: '°', arraste: 0.5 };
+    // Volume em dB, como no Premiere: 0 dB é o som como veio (volume 1), negativo abaixa, positivo aumenta até +15 dB.
+    // Guardado continua o ganho linear (10^(dB/20)); -60 dB ou menos vira mudo.
+    if (caminho === 'volume') {
+      return {
+        paraTela: (v) => (v > 0.001 ? 20 * Math.log10(v) : -60),
+        deTela: (n) => (n <= -60 ? 0 : Math.round(Math.pow(10, Math.min(15, n) / 20) * 10000) / 10000),
+        casas: 1, unidade: ' dB', arraste: 0.1,
+      };
+    }
     if (tipo === 'faixa') return { paraTela: (v) => v * 100, deTela: (n) => Math.max(0, Math.min(1, Math.round(n * 10) / 1000)), casas: 1, unidade: ' %', arraste: 0.5 };
     if (/^(corteInicio|fadeIn|fadeOut)$/.test(caminho)) return { paraTela: (v) => v, deTela: (n) => Math.max(0, Math.round(n * 100) / 100), casas: 2, unidade: ' s', arraste: 0.01 };
     const p = passo ?? 1;
@@ -4994,6 +5127,25 @@ const TL = (() => {
           sub.classList.remove('para-esquerda');
           const r2 = li.getBoundingClientRect();
           if (r2.right + 220 > window.innerWidth) sub.classList.add('para-esquerda');
+          // E sobe o que for preciso para não passar do fim da janela (lista longa, como a de velocidades).
+          sub.style.top = '';
+          sub.style.maxHeight = '';
+          sub.style.overflowY = '';
+          requestAnimationFrame(() => {
+            const rs = sub.getBoundingClientRect();
+            if (!rs.height) return;
+            const margem = 6;
+            const alturaMax = window.innerHeight - margem * 2;
+            if (rs.height > alturaMax) {
+              sub.style.maxHeight = alturaMax + 'px';
+              sub.style.overflowY = 'auto';
+            }
+            const altura = Math.min(rs.height, alturaMax);
+            // Topo em relação ao item: o normal (-5) ou o que faz o fim caber, sem passar do topo da janela.
+            const topoItem = li.getBoundingClientRect().top;
+            const topo = Math.max(margem, Math.min(topoItem - 5, window.innerHeight - margem - altura));
+            sub.style.top = `${topo - topoItem}px`;
+          });
         });
       } else if (!e.desativado && e.acao) {
         li.addEventListener('click', () => {
@@ -5203,6 +5355,7 @@ const TL = (() => {
 
   function ligarControles() {
     qs('#tl-regua-linha').addEventListener('pointerdown', arrastarCursor);
+    tempoArrastavel(qs('#tl-tempo'), () => s.tempo, irPara);
     qs('#tl-tocar').onclick = tocarOuPausar;
     qs('#tl-inicio').onclick = () => irPara(0);
     qs('#tl-quadro').onclick = salvarQuadroAtual;
@@ -5294,7 +5447,7 @@ const TL = (() => {
   // O que está na timeline primeiro, depois o resto dos materiais, um por vez.
   async function carregarMidia() {
     const id = s.id;
-    const arquivos = [...new Set([...emOrdemNaTimeline(), ...s.materiais.map((m) => m.arquivo)])].filter((a) => !s.midia[a] && !s.midiaPedida.has(a));
+    const arquivos = [...new Set([...emOrdemNaTimeline(), ...s.materiais.map((m) => m.arquivo)])].filter((a) => !s.midiaPedida.has(a));
     for (const arquivo of arquivos) s.midiaPedida.add(arquivo);
     // Primeiro o que a timeline mostra (miniaturas e ondas), para todos os arquivos; só depois as capas e as folhas de
     // quadros dos cartões, que levam mais tempo. Assim a timeline não espera pelos extras de cada material.
@@ -5313,14 +5466,15 @@ const TL = (() => {
       }
     }
     gerarProxies(id);
+    for (const arquivo of arquivos) if (s.midia[arquivo] && s.midia[arquivo].tipo !== 'video') s.midia[arquivo].completo = true;
     for (const arquivo of arquivos.filter((a) => s.midia[a]?.tipo === 'video')) {
       await esperarPrevia(id);
       if (s.id !== id) return;
       const m = await api.midiaTimeline({ id, arquivo, extras: true }).catch(() => null);
       if (s.id !== id) return;
       if (!m) continue;
-      s.midia[arquivo] = { ...s.midia[arquivo], ...m };
-      const mini = qs(`#materiais .material[data-arquivo="${CSS.escape(arquivo)}"] .material-mini`);
+      s.midia[arquivo] = { ...s.midia[arquivo], ...m, completo: true };
+      const mini =qs(`#materiais .material[data-arquivo="${CSS.escape(arquivo)}"] .material-mini`);
       const mat = materialDe(arquivo);
       if (mini && mat) pintarMini(mini, mat);
       // O som do vídeo numa faixa de áudio ganha a forma de onda.
@@ -5373,15 +5527,21 @@ const TL = (() => {
     }
   }
 
+  // Trocar de timeline não esconde nada: a tela de antes fica até a nova estar pronta (esconder #tl fazia o dock
+  // refazer o layout duas vezes, e a tela piscava e tremia).
   async function abrir(p) {
-    await fechar();
+    await fechar({ trocando: true });
+    // Timelines do mesmo projeto usam os mesmos materiais: miniaturas, ondas e pastas abertas continuam.
+    if (!p.projetoId || p.projetoId !== s.projetoId) {
+      s.midia = {};
+      s.pastasAbertas = new Set();
+    }
+    for (const m of Object.values(s.midia)) delete m.proxyFeito;
+    s.midiaPedida = new Set(Object.keys(s.midia).filter((a) => s.midia[a].completo));
     s.id = p.id;
     s.projetoId = p.projetoId ?? null;
     s.nome = p.nome ?? null;
     s.selecao = new Set();
-    s.midia = {};
-    s.midiaPedida = new Set();
-    s.pastasAbertas = new Set();
     s.sel = null;
     s.desfazer = [];
     s.refazer = [];
@@ -5410,10 +5570,17 @@ const TL = (() => {
     carregarMidia();
   }
 
-  async function fechar() {
+  async function fechar({ trocando = false } = {}) {
     window.HFP?.fechar();
     fecharFonte();
     await salvarAgora();
+    if (trocando) {
+      // A prévia antiga continua na tela; montarPrevia troca pela nova sem deixar o quadro vazio.
+      guardarPreviaNaTela();
+      s.t = null;
+      s.id = null;
+      return;
+    }
     desmontarPrevia();
     s.t = null;
     s.id = null;

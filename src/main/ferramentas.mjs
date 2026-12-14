@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { carregar } from './settings.mjs';
 import { rodar, rodarOuFalhar } from './proc.mjs';
 import { dirs, caminhoProjeto, caminhoTimeline, caminhoAssets, lerProjeto } from './workspace.mjs';
-import { lerTimeline, gravarTimeline, escreverModelo, novoId } from './timeline.mjs';
+import { lerTimeline, gravarTimeline, escreverModelo, novoId, impressaoDoSrc } from './timeline.mjs';
 import { pastaPublica, extrairQuadros } from './render.mjs';
 
 // Ferramentas do Claude pensadas para gastar pouco: uma imagem só com vários quadros, em vez de um Read por quadro,
@@ -13,13 +13,6 @@ import { pastaPublica, extrairQuadros } from './render.mjs';
 const aqui = path.dirname(fileURLToPath(import.meta.url));
 const FONTE = "C\\:/Windows/Fonts/arialbd.ttf";
 const COLUNAS = 4;
-
-function maisRecente(pasta) {
-  return fs.readdirSync(pasta, { withFileTypes: true }).reduce((m, d) => {
-    const c = path.join(pasta, d.name);
-    return Math.max(m, d.isDirectory() ? maisRecente(c) : fs.statSync(c).mtimeMs);
-  }, 0);
-}
 
 // Junta imagens numeradas numa grade. O tile do ffmpeg precisa da sequência sem buracos.
 async function grade(pasta, padrao, colunas, total, saida) {
@@ -69,7 +62,7 @@ async function tirarQuadros(id, quadros, { escala, saida, formato = 'jpeg', time
   const ws = dirs().ws;
   const pacote = path.join(previa, 'pacote');
   const marca = path.join(previa, 'pacote.marca');
-  const versao = String(maisRecente(path.join(dir, 'src')));
+  const versao = impressaoDoSrc(path.join(dir, 'src'));
   const refazer = !fs.existsSync(marca) || fs.readFileSync(marca, 'utf8') !== versao;
   const publica = await pastaPublica(id, t, path.join(previa, 'publico'));
   const config = path.join(previa, 'quadros.json');

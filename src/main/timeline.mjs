@@ -241,6 +241,10 @@ export function timelineInicial(p) {
   for (const m of p.materiais) {
     // Narração no próprio vídeo: só o vídeo falado entra na linha do tempo; o resto o Claude usa como cobertura.
     if (p.narradoPor && m.tipo !== 'audio' && m.arquivo !== p.narradoPor) continue;
+    // O app não põe os vídeos e fotos na V1: o Claude escolhe os trechos nos materiais e monta do zero. Pôr todos os
+    // clipes inteiros fazia uma timeline de 13 min para 1 min de narração, e ele gastava crédito apagando e
+    // reorganizando. Só o vídeo falado (narração no próprio vídeo) entra, porque ele é a narração.
+    if (m.tipo !== 'audio' && m.arquivo !== p.narradoPor) continue;
     if (m.tipo === 'audio') {
       trilhaMusical.push({ id: novoId(), tipo: 'audio', arquivo: m.arquivo, inicio: 0, duracao: m.duracao ?? 10, corteInicio: 0, volume: 0.15 });
     } else {
@@ -403,11 +407,19 @@ export function resumoLegendas({ total, roteiro }) {
 
 // ---------- prévia ao vivo ----------
 
-function maisRecente(pasta) {
-  return fs.readdirSync(pasta, { withFileTypes: true }).reduce((m, d) => {
-    const c = path.join(pasta, d.name);
-    return Math.max(m, d.isDirectory() ? maisRecente(c) : fs.statSync(c).mtimeMs);
-  }, 0);
+// Impressão do código da timeline pelo conteúdo (não pela data: um blocos.tsx copiado de outro vídeo mantém a data
+// antiga e a prévia não perceberia a troca).
+export function impressaoDoSrc(pasta) {
+  const h = crypto.createHash('sha1');
+  const visitar = (dir) => {
+    for (const d of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      const c = path.join(dir, d.name);
+      if (d.isDirectory()) visitar(c);
+      else h.update(path.relative(pasta, c)).update('\0').update(fs.readFileSync(c));
+    }
+  };
+  visitar(pasta);
+  return h.digest('hex').slice(0, 16);
 }
 
 // O player do app (Chromium) não toca ProRes e afins. Esses vídeos ganham uma cópia leve só para a prévia;
@@ -502,7 +514,9 @@ export async function prepararPrevia(id) {
   const dir = caminhoTimeline(id);
   const saida = path.join(dir, '.previa', 'previa.js');
   const src = path.join(dir, 'src');
-  if (!fs.existsSync(saida) || fs.statSync(saida).mtimeMs < maisRecente(src)) {
+  const marca = path.join(dir, '.previa', 'previa.marca');
+  const versao = impressaoDoSrc(src);
+  if (!fs.existsSync(saida) || !fs.existsSync(marca) || fs.readFileSync(marca, 'utf8') !== versao) {
     const ws = dirs().ws;
     let log = '';
     const r = await rodar(
@@ -518,6 +532,7 @@ export async function prepararPrevia(id) {
       { cwd: ws, onLinha: (l) => (log += l + '\n') },
     );
     if (r.codigo !== 0) throw new Error(log || r.cauda);
+    fs.writeFileSync(marca, versao);
   }
   // null = ainda sem cópia: a prévia mostra um aviso no lugar do vídeo até ela ficar pronta.
   const proxies = {};
