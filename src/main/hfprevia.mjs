@@ -82,6 +82,48 @@ export async function abrirPreviaHf(id, aoMudar) {
   return url ? { url, player, ...tamanho } : { cancelado: true };
 }
 
+// Studio do HyperFrames (a timeline de edição dele) para a timeline aberta: um servidor `hyperframes preview` por vez.
+let studio = null; // { id, filho, url }
+
+export function fecharStudioHf() {
+  if (!studio) return;
+  encerrarProcesso(studio.filho);
+  studio = null;
+}
+
+export async function abrirStudioHf(id) {
+  const projeto = lerProjeto(id);
+  if (projeto.engine === 'remotion') throw new Error('Este projeto é Remotion: ele usa a timeline do próprio app.');
+  const dir = caminhoTimeline(id);
+  if (!fs.existsSync(path.join(dir, 'index.html'))) throw new Error('A composição ainda não existe: peça ao Claude para montar o vídeo primeiro.');
+  if (studio?.id === id && studio.filho.exitCode === null) return studio.url;
+  fecharStudioHf();
+  const porta = await portaLivre();
+  let log = '';
+  const filho = spawn(carregar().nodePath, [hyperframesBin(), 'preview', dir, '--no-open', '--foreground', '--force-new', '--port', String(porta)], {
+    cwd: dir,
+    windowsHide: true,
+    env: { ...process.env, NO_COLOR: '1' },
+  });
+  const guardar = (b) => (log = (log + b.toString()).slice(-4000));
+  filho.stdout.on('data', guardar);
+  filho.stderr.on('data', guardar);
+  const sessao = { id, filho };
+  studio = sessao;
+  const base = `http://127.0.0.1:${porta}/`;
+  const limite = Date.now() + 60000;
+  while (!(await responde(base))) {
+    if (studio !== sessao) throw new Error('Outra timeline abriu o Studio antes deste.');
+    if (filho.exitCode !== null || Date.now() > limite) {
+      fecharStudioHf();
+      throw new Error('O Studio do HyperFrames não abriu: ' + (log.trim().split('\n').pop() || 'sem resposta'));
+    }
+    await new Promise((r) => setTimeout(r, 400));
+  }
+  sessao.url = `${base}#project/${encodeURIComponent(path.basename(dir))}`;
+  return sessao.url;
+}
+
 async function subirServidor(sessao, dir, bin, aoMudar) {
   const { id } = sessao;
   const porta = await portaLivre();

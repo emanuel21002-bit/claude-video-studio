@@ -111,15 +111,48 @@ const HFP = (() => {
   function fechar() {
     if (!s) return;
     s = null;
+    window.HTL?.fechar();
     api.fecharPreviaHf();
     host().innerHTML = '';
   }
 
   api.aoMudarPreviaHf(({ id }) => {
     if (s?.id === id && s.info) montar().catch(() => {});
+    window.HTL?.arquivosMudaram(id);
   });
 
-  return { abrir, fechar, recarregar, ver, ativa: () => !!s };
+  // Para a timeline: posição atual, buscar um ponto, tocar e pausar. Antes do player ficar pronto a posição fica
+  // guardada e ele abre nela.
+  function tempo() {
+    const el = playerAtual();
+    const t = el?.currentTime;
+    return Number.isFinite(t) ? t : s?.tempo ?? 0;
+  }
+
+  function irPara(t) {
+    if (!s) return;
+    s.tempo = t;
+    if (host().hidden) ver('previa');
+    const el = playerAtual();
+    try {
+      el?.seek(t);
+    } catch {}
+  }
+
+  function alternar() {
+    const el = playerAtual();
+    if (!el) return;
+    if (host().hidden) ver('previa');
+    if (el.paused) el.play();
+    else el.pause();
+  }
+
+  const tocando = () => {
+    const el = playerAtual();
+    return !!el && !el.paused;
+  };
+
+  return { abrir, fechar, recarregar, ver, ativa: () => !!s, tempo, irPara, alternar, tocando, pausar: () => playerAtual()?.pause() };
 })();
 
 window.HFP = HFP;

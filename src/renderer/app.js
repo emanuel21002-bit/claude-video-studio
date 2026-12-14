@@ -1057,6 +1057,7 @@ function mostrarVideo(arquivo) {
 
 function definirTrabalhando(sim) {
   TL.bloquear(sim);
+  HTL.bloquear(sim);
   $('#chat-status').classList.toggle('trabalhando', sim);
   $('#btn-cancelar').hidden = !sim;
   $('#btn-render').disabled = sim;
@@ -1089,7 +1090,10 @@ async function abrirProjeto(id) {
   preencherResolucoes(p);
   renderListaRenders(p);
   if (p.timeline) await TL.abrir(p);
-  else HFP.abrir(p);
+  else {
+    HFP.abrir(p);
+    HTL.abrir(p);
+  }
   definirTrabalhando(estado.trabalhando.has(id));
   progresso(0, estado.naFila.has(id) ? 'Na fila: aguardando os vídeos anteriores' : estado.trabalhando.has(id) ? 'Claude trabalhando…' : 'Pronto');
   carregarProjetos();
@@ -1233,7 +1237,8 @@ api.aoAgente(async (e) => {
       definirTrabalhando(false);
       if (!$('#prog-txt').textContent.startsWith('Render')) progresso(0, 'Pronto');
       await TL.recarregar();
-      HFP.recarregar();
+      await HFP.recarregar();
+      HTL.recarregar();
       break;
     case 'render':
       if (e.etapa && !estado.lote) progresso(e.progresso, `${e.etapa} — ${Math.round((e.progresso ?? 0) * 100)}%`);
