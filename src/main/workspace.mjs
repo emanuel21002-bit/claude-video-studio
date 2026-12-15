@@ -12,19 +12,19 @@ import { duracaoDaImagem } from './limites-fonte.mjs';
 import { lerRoteiro } from './roteiro.mjs';
 import { trechoDoRoteiro } from './conferir-nucleo.mjs';
 
-const HYPERFRAMES_VERSAO = '0.8.217';
+const HYPERFRAMES_VERSAO = '0.10.45';
 
 const PACOTE_WORKSPACE = {
   name: 'claude-video-studio-workspace',
   private: true,
   type: 'module',
   dependencies: {
-    remotion: '4.0.539',
-    '@remotion/cli': '4.0.539',
-    '@remotion/google-fonts': '4.0.539',
-    '@remotion/media-utils': '4.0.539',
-    '@remotion/player': '4.0.539',
-    '@remotion/transitions': '4.0.539',
+    remotion: '4.0.550',
+    '@remotion/cli': '4.0.550',
+    '@remotion/google-fonts': '4.0.550',
+    '@remotion/media-utils': '4.0.550',
+    '@remotion/player': '4.0.550',
+    '@remotion/transitions': '4.0.550',
     react: '^19.3.1',
     'react-dom': '^19.3.1',
     hyperframes: HYPERFRAMES_VERSAO,
