@@ -15,11 +15,12 @@ const Dock = (() => {
     origem: { titulo: 'Origem', el: () => document.querySelector('#painel-origem') },
     previa: { titulo: 'Prévia', el: () => document.querySelector('#painel-previa') },
     claude: { titulo: 'Claude', el: () => document.querySelector('#painel-claude') },
-    timeline: { titulo: 'Timeline', el: () => document.querySelector('#tl') },
+    timeline: { titulo: 'Timeline', el: () => document.querySelector('#painel-timeline') },
   };
   // Materiais, propriedades e timeline só existem nos projetos com timeline; a origem só quando há algo aberto nela.
   const disponivel = (id) => {
-    if (id === 'materiais' || id === 'propriedades' || id === 'efeitos' || id === 'transicoes' || id === 'projeto' || id === 'timeline') return !document.querySelector('#tl').hidden;
+    if (id === 'timeline') return !document.querySelector('#tl').hidden || !document.querySelector('#hftl').hidden;
+    if (id === 'materiais' || id === 'propriedades' || id === 'efeitos' || id === 'transicoes' || id === 'projeto') return !document.querySelector('#tl').hidden;
     if (id === 'origem') {
       const f = document.querySelector('#fonte');
       return !!f && !f.hidden;
@@ -382,6 +383,7 @@ const Dock = (() => {
     // Painéis que aparecem e somem (timeline, origem) reajustam o espaço sozinhos.
     const obs = new MutationObserver(() => aplicarVisibilidade());
     obs.observe(document.querySelector('#tl'), { attributes: true, attributeFilter: ['hidden'] });
+    obs.observe(document.querySelector('#hftl'), { attributes: true, attributeFilter: ['hidden'] });
     obs.observe(document.querySelector('#painel-origem'), { attributes: true, subtree: true, childList: true, attributeFilter: ['hidden'] });
   }
 

@@ -29,6 +29,8 @@ import { rodar } from './proc.mjs';
 import { abrirNoFilmcraft, trazerDoFilmcraft, filmcraftDisponivel } from './filmcraft.mjs';
 import { encoderGpu, infoVideo, transcodificar } from './transcodificar.mjs';
 import { codificadoresDisponiveis } from './codificadores.mjs';
+import { abrirPreviaHf, abrirStudioHf, fecharPreviaHf, fecharStudioHf } from './hfprevia.mjs';
+import { desfazerHf, editarTimelineHf, lerTimelineHf, refazerHf } from './hftimeline.mjs';
 import { lerTimeline, gravarTimeline, gerarLegendas, resumoLegendas, prepararPrevia, midiaDoArquivo, gerarProxyDe, importarParaProjeto, congelarQuadro } from './timeline.mjs';
 import { salvarQuadro } from './ferramentas.mjs';
 
@@ -572,6 +574,40 @@ ipcMain.handle('timeline:salvar', (_e, { id, timeline }) => {
   if (gravarTimeline(id, timeline)) agendarSegundoPlano(id, (l) => enviar('log', l));
 });
 ipcMain.handle('timeline:previa', (_e, id) => prepararPrevia(id));
+ipcMain.handle('hfprevia:abrir', (_e, id) => abrirPreviaHf(id, (qual) => enviar('hfprevia:mudou', { id: qual })));
+ipcMain.handle('hfprevia:fechar', () => fecharPreviaHf());
+ipcMain.handle('hftimeline:ler', (_e, id) => lerTimelineHf(id));
+ipcMain.handle('hftimeline:editar', (_e, { id, ops }) => editarTimelineHf(id, ops));
+ipcMain.handle('hftimeline:desfazer', (_e, id) => desfazerHf(id));
+ipcMain.handle('hftimeline:refazer', (_e, id) => refazerHf(id));
+// Timeline do HyperFrames: o Studio dele numa janela própria. Fechar a janela derruba o servidor.
+let janelaStudio = null;
+ipcMain.handle('hfstudio:abrir', async (_e, id) => {
+  const url = await abrirStudioHf(id);
+  if (janelaStudio && !janelaStudio.isDestroyed()) {
+    if (janelaStudio.webContents.getURL() !== url) janelaStudio.loadURL(url);
+    janelaStudio.show();
+    janelaStudio.focus();
+    return true;
+  }
+  janelaStudio = new BrowserWindow({
+    width: 1500, height: 920, minWidth: 1000, minHeight: 650, backgroundColor: '#111111',
+    title: 'MovAi — Timeline HyperFrames', icon: path.join(aqui, '..', '..', 'build', 'icon.png'),
+    autoHideMenuBar: true, parent: janela, webPreferences: { contextIsolation: true, sandbox: true },
+  });
+  janelaStudio.removeMenu();
+  janelaStudio.maximize();
+  janelaStudio.webContents.setWindowOpenHandler(({ url: u }) => {
+    shell.openExternal(u);
+    return { action: 'deny' };
+  });
+  janelaStudio.on('closed', () => {
+    janelaStudio = null;
+    fecharStudioHf();
+  });
+  janelaStudio.loadURL(url);
+  return true;
+});
 ipcMain.handle('timeline:midia', (_e, { id, arquivo, extras }) => midiaDoArquivo(id, arquivo, { extras }));
 ipcMain.handle('timeline:proxy', (_e, { id, arquivo }) => gerarProxyDe(id, arquivo).catch(() => null));
 ipcMain.handle('timeline:congelar', (_e, { id, arquivo, segundo }) => congelarQuadro(id, arquivo, segundo));
@@ -826,3 +862,7 @@ app.whenReady().then(async () => {
 
 ipcMain.handle('premiere:instalar', () => instalarPainelPremiere(path.join(app.getAppPath(), 'src', 'premiere-cep')));
 app.on('window-all-closed', () => app.quit());
+app.on('will-quit', () => {
+  fecharPreviaHf();
+  fecharStudioHf();
+});

@@ -5426,7 +5426,10 @@ const TL = (() => {
     areaDeSoltar(qs('#tl'), adicionarArquivos);
     areaDeSoltar(qs('#materiais'), adicionarAoProjeto);
     qs('#seg-player').querySelectorAll('button').forEach((b) => {
-      b.onclick = () => (b.dataset.v === 'previa' ? verPrevia() : verRender());
+      b.onclick = () => {
+        if (window.HFP?.ativa()) return HFP.ver(b.dataset.v);
+        b.dataset.v === 'previa' ? verPrevia() : verRender();
+      };
     });
   }
 
@@ -5568,6 +5571,7 @@ const TL = (() => {
   }
 
   async function fechar({ trocando = false } = {}) {
+    window.HFP?.fechar();
     fecharFonte();
     await salvarAgora();
     if (trocando) {
