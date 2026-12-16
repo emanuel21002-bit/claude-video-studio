@@ -108,7 +108,9 @@ ${resumoPacks(p) ? resumoPacks(p) + '\n\n' : ''}ECONOMIA (cada imagem e cada arq
 - RITMO: cada cena/clipe fica de 1 a 2 segundos na tela, para o vídeo não ficar acelerado nem poluído. Nunca deixe cenas com menos de 1 s nem passe de 2 s sem pedido do usuário.
 - Nunca renderize pelo CLI nem por Bash, e nunca rode nada em segundo plano. Se o render falhar, descubra a causa e mude algo antes de chamar de novo; não repita a mesma chamada. Se a chamada vier interrompida, avise o usuário em vez de insistir.
 - Depois da primeira montagem, use mcp__studio__resumo_timeline e mcp__studio__editar_timeline. Não leia nem reescreva timeline.json inteiro.
-- O briefing já traz a transcrição: não leia transcricao.json. Faça várias alterações de uma vez e leia um arquivo só uma vez.
+- O briefing já traz a transcrição: não leia transcricao.json. Para o segundo exato de uma palavra ou para achar um texto na tela, use resumo_timeline com busca, não Grep. As props e cores dos blocos vêm no resumo_timeline: só abra blocos.tsx para mudar o código dele.
+- Palavra errada nas legendas ou nos textos: {op:"trocar_texto"} em editar_timeline, uma chamada por timeline.
+- Chame de uma vez, em paralelo, as leituras que não dependem uma da outra, faça várias alterações na mesma chamada e leia um arquivo só uma vez.
 
 SKILLS (chame com Skill só quando o pedido pedir, uma vez por assunto; elas valem como guia de visual, e as regras acima e o formato desta engine mandam sobre elas):
 - Vídeo de estética automotiva (lavagem, polimento, vitrificação, detailer, película, farol): leia a skill "edicao-reels-estetica" antes da primeira montagem. Ela é o padrão de edição do usuário (legenda, selo de preço, light leak, logo, ordem do serviço): siga o visual e as regras dela, mas aplique pela timeline e pelos blocos deste projeto, não no projeto meu-video nem com o Remotion Studio que ela cita, e não exporte por ela.
@@ -156,6 +158,7 @@ function resumoFerramenta(nome, input = {}) {
   if (nome === 'mcp__studio__ver_materiais') return 'Vendo os materiais';
   if (nome === 'mcp__studio__ver_referencia') return 'Estudando o material de referência';
   if (nome === 'mcp__studio__listar_pack') return 'Procurando nos packs de edição';
+  if (nome === 'mcp__studio__importar_arquivos') return 'Trazendo arquivos para o projeto';
   if (nome === 'mcp__studio__usar_do_pack') return 'Pegando materiais do pack';
   if (nome === 'mcp__studio__resumo_timeline') return 'Lendo a timeline';
   if (nome === 'mcp__studio__editar_timeline') return 'Editando a timeline';
@@ -241,7 +244,7 @@ export async function conversar(id, mensagem, onEvento, { chat = false, tarefa =
       ),
       tool(
         'listar_pack',
-        'Lista os arquivos dos packs de edição liberados neste projeto (até 60 por página). Use os filtros para gastar pouco: tipo, busca por nome ou pasta.',
+        'Lista os arquivos dos packs de edição liberados neste projeto (até 60 por página), dizendo quais já estão no projeto e em que timeline tocam. Peça tudo numa chamada: vírgula na busca junta procuras (ex.: "hiphop, whoosh, small-pop").',
         { pack: z.string().optional(), tipo: z.enum(['video', 'imagem', 'audio']).optional(), busca: z.string().optional(), pasta: z.string().optional(), pagina: z.number().int().min(1).optional() },
         async (args) => ({ content: [{ type: 'text', text: textoDaLista(lerProjeto(id), args) }] }),
       ),
@@ -289,8 +292,8 @@ export async function conversar(id, mensagem, onEvento, { chat = false, tarefa =
       ),
       tool(
         'resumo_timeline',
-        'A timeline compacta, uma linha por item, sem as palavras das legendas. Com ids, devolve esses itens completos.',
-        { ids: z.array(z.string()).max(20).optional(), timeline: tlParam },
+        'A timeline compacta, uma linha por item, mais os blocos com as props e cores. Com ids, devolve esses itens completos. Com busca (palavras separadas por vírgula), devolve em que segundo cada uma é falada e onde aparece na tela.',
+        { ids: z.array(z.string()).max(20).optional(), busca: z.string().optional(), timeline: tlParam },
         async ({ timeline, ...args }) => {
           try {
             return { content: [{ type: 'text', text: resumoTimeline(resolver(timeline), args) }] };
@@ -301,7 +304,7 @@ export async function conversar(id, mensagem, onEvento, { chat = false, tarefa =
       ),
       tool(
         'editar_timeline',
-        'Grava alterações na timeline sem reescrever o arquivo. Operações: {op:"alterar",id,campos} (campo null apaga), {op:"adicionar",trilha,item}, {op:"remover",id}, {op:"transicoes",trilha,lista}.',
+        'Grava alterações na timeline sem reescrever o arquivo. Operações: {op:"alterar",id,campos} (campo null apaga), {op:"adicionar",trilha,item} (cria a faixa se não existir), {op:"remover",id}, {op:"transicoes",trilha,lista}, {op:"trocar_texto",de,para} (uma palavra, em todas as legendas, textos e blocos).',
         { operacoes: z.array(z.record(z.string(), z.any())).min(1), timeline: tlParam },
         async ({ operacoes, timeline }) => {
           try {
@@ -471,6 +474,23 @@ export async function conversar(id, mensagem, onEvento, { chat = false, tarefa =
         },
       ),
       tool(
+        'importar_arquivos',
+        'Põe nos materiais do projeto arquivos do computador do usuário (foto, vídeo, áudio) que ele citou pelo caminho. Só arquivos, não pastas: numa pasta, liste com Glob e traga os que for usar. Devolve o nome de cada um em assets/.',
+        { caminhos: z.array(z.string()).min(1).max(30) },
+        async ({ caminhos }) => {
+          try {
+            const ruim = caminhos.find((c) => !path.isAbsolute(c) || !fs.statSync(c, { throwIfNoEntry: false })?.isFile());
+            if (ruim) throw new Error(`"${ruim}" não é um arquivo com caminho completo.`);
+            const trazidos = await importarParaProjeto(id, caminhos);
+            if (!trazidos.length) throw new Error('nenhum é foto, vídeo ou áudio que o app abra.');
+            onEvento({ tipo: 'materiais' });
+            return { content: [{ type: 'text', text: trazidos.map((m) => `${m.arquivo} | ${m.tipo}${m.duracao ? ` | ${m.duracao.toFixed(2)}s` : ''}`).join('\n') }] };
+          } catch (e) {
+            return { content: [{ type: 'text', text: 'Não consegui importar: ' + e.message }], isError: true };
+          }
+        },
+      ),
+      tool(
         'nova_timeline',
         'Cria uma timeline nova no projeto com um áudio de narração, já transcrita e com BRIEFING.md, no estilo e formato da timeline aberta. Devolve o rótulo e a pasta para montar nela.',
         {
@@ -550,6 +570,7 @@ export async function conversar(id, mensagem, onEvento, { chat = false, tarefa =
 
   try {
     garantirSkills((l) => onEvento({ tipo: 'log', texto: l }));
+    const pastaSkills = path.join(dirs().ws, '.claude', 'skills');
     const basicas = ['Read', 'Write', 'Edit', 'Glob', 'Grep', 'Skill', 'WebSearch', 'WebFetch'];
     const precisaBash = (chat ? timelinesDoProjeto(id) : [projeto]).some((x) => !x.timeline);
     const q = query({
@@ -568,13 +589,17 @@ export async function conversar(id, mensagem, onEvento, { chat = false, tarefa =
         systemPrompt: cabecalho() + String.fromCharCode(10, 10) + promptSistema(projeto, chat ? timelinesDoProjeto(id) : null),
         // Só as ferramentas embutidas que o editor usa; Bash só quando há timeline em código (HyperFrames/Remotion antigo).
         tools: [...basicas, ...(precisaBash ? ['Bash'] : [])],
+        // As do workspace; sem a lista, as embutidas do Claude Code (revisão de código, gráficos, rotinas…) vão em toda chamada.
+        skills: fs.existsSync(pastaSkills) ? fs.readdirSync(pastaSkills) : [],
+        // Sem isto os conectores da conta claude.ai (Nuvemshop, Docs…) entram no meio da conversa: ~80 mil tokens por chamada.
+        strictMcpConfig: true,
         mcpServers: { studio },
         hooks: { PreToolUse: [{ matcher: 'Bash|PowerShell', hooks: [barrarRenderPorFora] }] },
         permissionMode: 'dontAsk',
         allowedTools: [
           ...basicas, ...(precisaBash ? ['Bash'] : []),
           'mcp__studio__renderizar', 'mcp__studio__ver_quadros', 'mcp__studio__ver_materiais', 'mcp__studio__listar_pack', 'mcp__studio__usar_do_pack', 'mcp__studio__ver_referencia', 'mcp__studio__resumo_timeline', 'mcp__studio__editar_timeline', 'mcp__studio__gerar_legendas', 'mcp__studio__salvar_estilo',
-          'mcp__studio__transcrever', 'mcp__studio__nova_timeline', 'mcp__studio__buscar_midia', 'mcp__studio__baixar_midia',
+          'mcp__studio__transcrever', 'mcp__studio__nova_timeline', 'mcp__studio__buscar_midia', 'mcp__studio__baixar_midia', 'mcp__studio__importar_arquivos',
         ],
         stderr: (d) => onEvento({ tipo: 'log', texto: d }),
       },

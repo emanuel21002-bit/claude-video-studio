@@ -4,6 +4,11 @@ import os from 'node:os';
 import { carregar } from './settings.mjs';
 import { rodarOuFalhar } from './proc.mjs';
 import { caminhoTimeline, caminhoAssets } from './workspace.mjs';
+import { doGroq } from './transcricao-nucleo.mjs';
+
+// Com GROQ_API_KEY no Windows, a transcrição sai em segundos pela nuvem (o áudio é enviado ao Groq); sem ela, ou se o
+// Groq falhar, vale o Whisper local.
+const chaveGroq = () => process.env.GROQ_API_KEY?.trim();
 
 // Versões novas do whisper.cpp usam whisper-cli.exe (o main.exe delas é só um aviso de descontinuação).
 function whisperExe() {
@@ -12,6 +17,10 @@ function whisperExe() {
 }
 
 export function whisperDisponivel() {
+  return !!chaveGroq() || whisperLocal();
+}
+
+function whisperLocal() {
   const s = carregar();
   return !!whisperExe() && fs.existsSync(path.join(s.whisperDir, s.whisperModelo));
 }
@@ -34,9 +43,44 @@ export function transcreverArquivo(entrada, onLinha, sinal) {
   return r;
 }
 
+async function transcreverNoGroq(entrada, onLinha, sinal) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cvs-groq-'));
+  try {
+    const flac = path.join(tmp, 'audio.flac');
+    await rodarOuFalhar(carregar().ffmpegPath, ['-y', '-i', entrada, '-vn', '-ar', '16000', '-ac', '1', '-c:a', 'flac', flac], { sinal });
+    // shortcut: o Groq aceita até 25 MB (~12 min de fala); acima disso vai pelo Whisper local. Dividir o áudio se virar rotina.
+    if (fs.statSync(flac).size > 25e6) throw new Error('áudio longo demais para o Groq');
+    onLinha?.('Transcrevendo com o Groq…');
+    const form = new FormData();
+    form.append('file', new Blob([fs.readFileSync(flac)]), 'audio.flac');
+    form.append('model', 'whisper-large-v3');
+    form.append('language', 'pt');
+    form.append('response_format', 'verbose_json');
+    form.append('timestamp_granularities[]', 'word');
+    form.append('timestamp_granularities[]', 'segment');
+    const limite = AbortSignal.timeout(90000);
+    const r = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
+      method: 'POST', headers: { Authorization: `Bearer ${chaveGroq()}` }, body: form, signal: sinal ? AbortSignal.any([sinal, limite]) : limite,
+    });
+    if (!r.ok) throw new Error(`o Groq respondeu ${r.status}`);
+    return doGroq(await r.json());
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
 // Transcreve qualquer áudio/vídeo e devolve { segmentos, palavras } sem gravar nada.
 async function transcreverAgora(entrada, onLinha, sinal) {
   if (sinal?.aborted) throw new Error('Cancelado.');
+  if (chaveGroq()) {
+    try {
+      return await transcreverNoGroq(entrada, onLinha, sinal);
+    } catch (e) {
+      if (sinal?.aborted) throw new Error('Cancelado.');
+      if (!whisperLocal()) throw e;
+      onLinha?.(`Groq indisponível (${e.message.split('\n')[0]}); usando o Whisper local.`);
+    }
+  }
   const s = carregar();
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cvs-whisper-'));
   const wav = path.join(tmp, 'narracao.wav');

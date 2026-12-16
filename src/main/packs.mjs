@@ -3,7 +3,7 @@
 // espaço e continua valendo mesmo se o pack for apagado depois.
 import fs from 'node:fs';
 import path from 'node:path';
-import { dirs, tipoDe, listarMateriais, sondarCompleto, trazerArquivo, nomeSeguro, lerProjeto, gravarProjeto, caminhoAssets } from './workspace.mjs';
+import { dirs, tipoDe, listarMateriais, sondarCompleto, trazerArquivo, nomeSeguro, lerProjeto, gravarProjeto, caminhoAssets, caminhoTimeline, timelinesDoProjeto } from './workspace.mjs';
 import { slug } from './migracao.mjs';
 
 const raiz = () => path.join(dirs().ws, 'packs');
@@ -172,23 +172,48 @@ export function resumoPacks(p) {
   return `PACKS DE EDIÇÃO do usuário, liberados para este projeto:\n${linhas.join('\n')}\nSão os materiais dele (efeitos sonoros, músicas, overlays, logos…): antes de sintetizar um som ou inventar um efeito, procure aqui com mcp__studio__listar_pack (filtre por tipo, busca ou pasta). Só o que você ligar com mcp__studio__usar_do_pack entra no projeto; ligue apenas o que for usar e coloque na timeline pelo nome que a ferramenta devolver. Não leia nem copie a pasta packs/ e nunca altere um arquivo que veio de pack: ele é o mesmo arquivo da biblioteca.`;
 }
 
-// Lista paginada para o Claude.
+// Arquivo do pack -> como ele já está no projeto e em quais timelines toca (o Claude procurava isso com Grep).
+function usosNoProjeto(p) {
+  const usos = new Map();
+  const timelines = timelinesDoProjeto(p.id).map((t) => {
+    try {
+      return { rotulo: t.rotulo, texto: fs.readFileSync(path.join(caminhoTimeline(t.id), 'timeline.json'), 'utf8') };
+    } catch {
+      return { rotulo: t.rotulo, texto: '' };
+    }
+  });
+  for (const m of p.materiais) {
+    if (!m.pack) continue;
+    const onde = timelines.filter((t) => t.texto.includes(JSON.stringify(m.arquivo))).map((t) => t.rotulo);
+    usos.set(`${m.pack}|${m.arquivoPack}`, ` [já em assets: ${m.arquivo}${onde.length ? `; usado em ${onde.join(', ')}` : ''}]`);
+  }
+  return usos;
+}
+
+// Lista paginada para o Claude, agrupada por pasta. Vírgula na busca junta várias procuras numa chamada só.
 export function textoDaLista(p, { pack, tipo, busca, pasta, pagina = 1 } = {}) {
   const packs = packsDoProjeto(p).filter((x) => !pack || x.id === pack);
   if (!packs.length) return pack ? `O pack "${pack}" não está liberado para este projeto.` : 'Nenhum pack liberado para este projeto.';
-  const termos = semAcento(busca ?? '').split(/\s+/).filter(Boolean);
+  const buscas = semAcento(busca ?? '').split(',').map((b) => b.split(/\s+/).filter(Boolean)).filter((b) => b.length);
   const todos = packs.flatMap((x) => x.itens.map((i) => ({ ...i, packId: x.id }))).filter((i) => {
     if (tipo && i.tipo !== tipo) return false;
     if (pasta && !semAcento(i.pasta).includes(semAcento(pasta))) return false;
     const alvo = semAcento(`${i.nome} ${i.pasta}`);
-    return termos.every((t) => alvo.includes(t));
+    return !buscas.length || buscas.some((b) => b.every((t) => alvo.includes(t)));
   });
   const inicio = (pagina - 1) * POR_PAGINA;
   const pedaco = todos.slice(inicio, inicio + POR_PAGINA);
   if (!pedaco.length) return 'Nada encontrado com esses filtros.';
-  const linhas = pedaco.map((i) => `${i.packId} | ${i.arquivo} | ${i.tipo} | ${i.tipo === 'imagem' ? '-' : fmt(i.duracao)} | ${i.pasta || '-'}`);
+  const usos = usosNoProjeto(p);
+  const grupos = new Map();
+  for (const i of pedaco) {
+    const titulo = `# pack ${i.packId}, ${i.tipo}${i.pasta ? `, pasta ${i.pasta}` : ''}`;
+    if (!grupos.has(titulo)) grupos.set(titulo, []);
+    grupos.get(titulo).push(`${i.arquivo}${i.tipo === 'imagem' ? '' : ` ${fmt(i.duracao)}`}${usos.get(`${i.packId}|${i.arquivo}`) ?? ''}`);
+  }
+  const linhas = [...grupos].flatMap(([titulo, itens]) => [titulo, ...itens]);
   const resto = todos.length - inicio - pedaco.length;
-  return `pack | arquivo | tipo | duração | pasta\n${linhas.join('\n')}${resto > 0 ? `\n(mais ${resto}: peça a página ${pagina + 1})` : ''}`;
+  return `${linhas.join('\n')}${resto > 0 ? `\n(mais ${resto}: peça a página ${pagina + 1})` : ''}`;
 }
 
 export const permitido = (p, packId) => (p.packs ?? []).includes(packId);

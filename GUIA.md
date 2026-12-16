@@ -71,6 +71,8 @@ Escolha uma das duas formas:
 
 ### 1.5 Whisper (opcional, para legendas sincronizadas)
 
+Com a variável de ambiente `GROQ_API_KEY` no Windows, o app transcreve pelo Groq em segundos (o áudio é enviado para a nuvem) e usa o Whisper local só se o Groq falhar. Sem a variável, vale só o local.
+
 Sem ele, o app funciona, mas o Claude monta sem legendas com tempo por palavra.
 
 1. Baixe o **whisper.cpp** para Windows em <https://github.com/ggml-org/whisper.cpp/releases> (o pacote com `whisper-cli.exe`). Se a sua placa for AMD ou Intel, prefira a versão **Vulkan**; para NVIDIA, a versão **CUDA**; sem placa compatível, a versão de CPU.

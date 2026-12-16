@@ -386,6 +386,7 @@ async function conversarNoPremiere(mensagem, contexto) {
         env,
         settingSources: ['user', 'project'],
         systemPrompt: { type: 'preset', preset: 'claude_code', append: PROMPT },
+        strictMcpConfig: true, // sem os conectores da conta claude.ai, como no agente.mjs
         mcpServers: { premiere },
         permissionMode: 'dontAsk',
         allowedTools: ['Read', 'Glob', 'Grep', 'Skill', ...nomes.map((n) => `mcp__premiere__${n}`)],

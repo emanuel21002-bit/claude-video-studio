@@ -6,6 +6,7 @@ import { rodar, rodarOuFalhar } from './proc.mjs';
 import { dirs, caminhoProjeto, caminhoTimeline, caminhoAssets, lerProjeto } from './workspace.mjs';
 import { lerTimeline, gravarTimeline, escreverModelo, novoId, impressaoDoSrc } from './timeline.mjs';
 import { pastaPublica, extrairQuadros } from './render.mjs';
+import { semAcento, resumoBlocos, trocarTexto } from './ferramentas-nucleo.mjs';
 
 // Ferramentas do Claude pensadas para gastar pouco: uma imagem só com vários quadros, em vez de um Read por quadro,
 // e leitura e edição parciais da timeline, em vez de ler e reescrever o arquivo inteiro.
@@ -14,7 +15,16 @@ const aqui = path.dirname(fileURLToPath(import.meta.url));
 const FONTE = "C\\:/Windows/Fonts/arialbd.ttf";
 const COLUNAS = 4;
 
+// Um ffmpeg por quadro, alguns de cada vez: em fila, uma folha de 30 clipes 4K levava uns 20 s.
+async function emParalelo(tarefas, n = 6) {
+  const fila = [...tarefas];
+  await Promise.all(Array.from({ length: n }, async () => {
+    while (fila.length) await fila.shift()();
+  }));
+}
+
 // Junta imagens numeradas numa grade. O tile do ffmpeg precisa da sequência sem buracos.
+// Todas no mesmo formato de pixel: um logo em PNG virava JPG 4:4:4, o tile recomeçava nele e os vídeos saíam pretos.
 async function grade(pasta, padrao, colunas, total, saida) {
   await rodarOuFalhar(carregar().ffmpegPath, [
     '-y', '-hide_banner', '-loglevel', 'error', '-framerate', '1', '-i', path.join(pasta, padrao),
@@ -107,6 +117,7 @@ export async function folhaDeMateriais(id, { arquivos, pagina = 1 } = {}) {
   // Pedindo clipes específicos, vêm três momentos de cada; na visão geral, só o do meio.
   const momentos = arquivos?.length ? [0.2, 0.5, 0.8] : [0.5];
   const linhas = [];
+  const tarefas = [];
   let n = 0;
   for (const [i, m] of usados.entries()) {
     const num = inicio + i + 1;
@@ -114,11 +125,14 @@ export async function folhaDeMateriais(id, { arquivos, pagina = 1 } = {}) {
     for (const f of m.tipo === 'imagem' ? [0] : momentos) {
       n++;
       const saida = path.join(pasta, `f${String(n).padStart(3, '0')}.jpg`);
-      const filtro = `scale=240:240:force_original_aspect_ratio=decrease,pad=240:240:(ow-iw)/2:(oh-ih)/2,drawtext=fontfile='${FONTE}':text='${num}':x=6:y=6:fontsize=30:fontcolor=yellow:borderw=3`;
-      const r = await rodar(carregar().ffmpegPath, ['-y', '-hide_banner', '-loglevel', 'error', ...(m.tipo === 'imagem' ? [] : ['-ss', String((m.duracao ?? 0) * f)]), '-i', path.join(assets, m.arquivo), '-frames:v', '1', '-vf', filtro, '-q:v', '5', saida]);
-      if (r.codigo !== 0 || !fs.existsSync(saida)) throw new Error(`Não consegui ler ${m.arquivo}.\n${r.cauda.slice(-300)}`);
+      const filtro = `scale=240:240:force_original_aspect_ratio=decrease,pad=240:240:(ow-iw)/2:(oh-ih)/2,drawtext=fontfile='${FONTE}':text='${num}':x=6:y=6:fontsize=30:fontcolor=yellow:borderw=3,format=yuvj420p`;
+      tarefas.push(async () => {
+        const r = await rodar(carregar().ffmpegPath, ['-y', '-hide_banner', '-loglevel', 'error', ...(m.tipo === 'imagem' ? [] : ['-ss', String((m.duracao ?? 0) * f)]), '-i', path.join(assets, m.arquivo), '-frames:v', '1', '-vf', filtro, '-q:v', '5', saida]);
+        if (r.codigo !== 0 || !fs.existsSync(saida)) throw new Error(`Não consegui ler ${m.arquivo}.\n${r.cauda.slice(-300)}`);
+      });
     }
   }
+  await emParalelo(tarefas);
   const saida = path.join(pasta, 'folha.jpg');
   await grade(pasta, 'f%03d.jpg', 6, n, saida);
   const resto = visuais.length - inicio - usados.length;
@@ -156,13 +170,17 @@ export async function folhaDeReferencia(id, { arquivo, momentos } = {}) {
     if (cortes.length) linhas.push(`Instantes dos cortes (s): ${cortes.slice(0, 60).map((t) => t.toFixed(1)).join(', ')}${cortes.length > 60 ? ' …' : ''}`);
   }
 
-  const instantes = ref.tipo === 'imagem' ? [0] : (momentos?.length ? momentos : Array.from({ length: Math.min(12, Math.max(4, Math.ceil(dur / 2))) }, (_, i, a) => (dur * (i + 0.5)) / a.length)).slice(0, 12);
+  const instantes = ref.tipo === 'imagem' ? [0] : (momentos?.length ? momentos : Array.from({ length: Math.min(12, Math.max(4, Math.ceil(dur / 2))) }).map((_, i, a) => (dur * (i + 0.5)) / a.length)).slice(0, 12);
+  const tarefas = [];
   for (const [n, t] of instantes.entries()) {
     const saida = path.join(pasta, `f${String(n + 1).padStart(3, '0')}.jpg`);
-    const filtro = `scale=270:270:force_original_aspect_ratio=decrease,pad=270:270:(ow-iw)/2:(oh-ih)/2,drawtext=fontfile='${FONTE}':text='${t.toFixed(1)}s':x=6:y=6:fontsize=26:fontcolor=yellow:borderw=3`;
-    const r = await rodar(carregar().ffmpegPath, ['-y', '-hide_banner', '-loglevel', 'error', ...(ref.tipo === 'imagem' ? [] : ['-ss', String(Math.max(0, t))]), '-i', origem, '-frames:v', '1', '-vf', filtro, '-q:v', '5', saida]);
-    if (r.codigo !== 0 || !fs.existsSync(saida)) throw new Error(`Não consegui ler ${ref.arquivo}.\n${r.cauda.slice(-300)}`);
+    const filtro = `scale=270:270:force_original_aspect_ratio=decrease,pad=270:270:(ow-iw)/2:(oh-ih)/2,drawtext=fontfile='${FONTE}':text='${t.toFixed(1)}s':x=6:y=6:fontsize=26:fontcolor=yellow:borderw=3,format=yuvj420p`;
+    tarefas.push(async () => {
+      const r = await rodar(carregar().ffmpegPath, ['-y', '-hide_banner', '-loglevel', 'error', ...(ref.tipo === 'imagem' ? [] : ['-ss', String(Math.max(0, t))]), '-i', origem, '-frames:v', '1', '-vf', filtro, '-q:v', '5', saida]);
+      if (r.codigo !== 0 || !fs.existsSync(saida)) throw new Error(`Não consegui ler ${ref.arquivo}.\n${r.cauda.slice(-300)}`);
+    });
   }
+  await emParalelo(tarefas);
   const saida = path.join(pasta, 'folha.jpg');
   await grade(pasta, 'f%03d.jpg', Math.min(4, instantes.length), instantes.length, saida);
   if (refs.length > 1) linhas.push(`Outras referências: ${refs.filter((r) => r !== ref).map((r) => r.arquivo).join(', ')}`);
@@ -171,9 +189,27 @@ export async function folhaDeReferencia(id, { arquivo, momentos } = {}) {
 
 const seg = (x) => Number(x.toFixed(2));
 
+// Onde algo é falado ou escrito: palavras da transcrição com o tempo e textos da timeline com o id.
+function buscarNaTimeline(id, t, busca) {
+  const termos = semAcento(busca).split(',').map((x) => x.trim()).filter(Boolean);
+  const bate = (s) => termos.some((x) => semAcento(s).includes(x));
+  let palavras = [];
+  for (const nome of ['transcricao.json', 'transcricao-timeline.json']) {
+    try {
+      palavras = JSON.parse(fs.readFileSync(path.join(caminhoTimeline(id), nome), 'utf8')).palavras;
+      break;
+    } catch {}
+  }
+  const faladas = palavras.filter((p) => bate(p.texto)).slice(0, 80).map((p) => `${seg(p.inicio)}-${seg(p.fim)} ${p.texto}`);
+  const escritos = t.trilhas.flatMap((tr) => tr.itens).filter((i) => bate(i.texto ?? '') || Object.values(i.props ?? {}).some((v) => typeof v === 'string' && bate(v))).slice(0, 40)
+    .map((i) => `${i.id} ${i.tipo} ${seg(i.inicio)}+${seg(i.duracao)} ${JSON.stringify(i.texto ?? i.props)}`);
+  return `falado (tempos da narração): ${faladas.join(' | ') || 'nada'}\nna tela: ${escritos.join('\n') || 'nada'}`;
+}
+
 // A timeline sem o que pesa: palavras das legendas e detalhes de estilo. Quem precisa de um item pede pelo id.
-export function resumoTimeline(id, { ids } = {}) {
+export function resumoTimeline(id, { ids, busca } = {}) {
   const t = lerTimeline(id);
+  if (busca?.trim()) return buscarNaTimeline(id, t, busca);
   if (ids?.length) {
     const achados = t.trilhas.flatMap((tr) => tr.itens).filter((i) => ids.includes(i.id));
     return JSON.stringify(achados.map(({ palavras, ...resto }) => ({ ...resto, ...(palavras ? { palavras: palavras.length } : {}) })));
@@ -191,6 +227,10 @@ export function resumoTimeline(id, { ids } = {}) {
     }
     for (const x of tr.transicoes ?? []) linhas.push(`  ~ ${x.id} ${x.tipo} ${x.duracao}s ${x.de ?? ''}>${x.para ?? ''}`);
   }
+  try {
+    const blocos = resumoBlocos(fs.readFileSync(path.join(caminhoTimeline(id), 'src', 'blocos.tsx'), 'utf8'));
+    if (blocos) linhas.push(blocos);
+  } catch {}
   return linhas.join('\n');
 }
 
@@ -204,8 +244,20 @@ export function editarTimeline(id, operacoes) {
     }
     throw new Error(`Item "${itemId}" não existe.`);
   };
-  const trilha = (trilhaId) => t.trilhas.find((tr) => tr.id === trilhaId) ?? (() => { throw new Error(`Trilha "${trilhaId}" não existe.`); })();
+  const trilha = (trilhaId) => t.trilhas.find((tr) => tr.id === trilhaId) ?? (() => { throw new Error(`Trilha "${trilhaId}" não existe. Existem: ${t.trilhas.map((tr) => tr.id).join(', ')}.`); })();
   const criados = [];
+  const avisos = [];
+  // Faixa que ainda não existe é criada: recusar fazia o Claude reenviar a lista inteira de operações.
+  const trilhaOuNova = (trilhaId, tipoItem) => {
+    const achada = t.trilhas.find((tr) => tr.id === trilhaId);
+    if (achada) return achada;
+    if (!trilhaId) throw new Error('Operação "adicionar" sem "trilha".');
+    const nova = { id: trilhaId, tipo: tipoItem === 'audio' ? 'audio' : 'video', itens: [] };
+    const depois = nova.tipo === 'audio' ? t.trilhas.length : t.trilhas.findLastIndex((tr) => tr.tipo !== 'audio') + 1;
+    t.trilhas.splice(depois, 0, nova);
+    avisos.push(`Faixa "${trilhaId}" criada (${nova.tipo}).`);
+    return nova;
+  };
   for (const o of operacoes) {
     if (o.op === 'alterar') {
       const { tr, n } = acharItem(o.id);
@@ -216,7 +268,7 @@ export function editarTimeline(id, operacoes) {
       }
     } else if (o.op === 'adicionar') {
       const item = { id: o.item?.id ?? novoId('c'), ...o.item };
-      trilha(o.trilha).itens.push(item);
+      trilhaOuNova(o.trilha, item.tipo).itens.push(item);
       criados.push(item.id);
     } else if (o.op === 'remover') {
       const { tr, n } = acharItem(o.id);
@@ -229,12 +281,14 @@ export function editarTimeline(id, operacoes) {
       const tr = trilha(o.trilha);
       if (o.lista?.length) tr.transicoes = o.lista;
       else delete tr.transicoes;
+    } else if (o.op === 'trocar_texto') {
+      avisos.push(`"${o.de}" trocado em ${trocarTexto(t, o.de, o.para)} item(ns).`);
     } else {
       throw new Error(`Operação "${o.op}" não existe.`);
     }
   }
   gravarTimeline(id, t);
-  return `${operacoes.length} alteração(ões) gravada(s).${criados.length ? ` Novos ids: ${criados.join(', ')}.` : ''}`;
+  return `${operacoes.length} alteração(ões) gravada(s).${criados.length ? ` Novos ids: ${criados.join(', ')}.` : ''}${avisos.length ? ` ${avisos.join(' ')}` : ''}`;
 }
 
 // Saída do CLI do Remotion: dezenas de linhas de código-fonte. Para decidir o que fazer bastam as linhas com o erro.
