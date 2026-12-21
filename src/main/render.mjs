@@ -5,7 +5,7 @@ import { carregar } from './settings.mjs';
 import { rodar, trabalhoPesado } from './proc.mjs';
 import { dirs, caminhoTimeline, caminhoAssets, caminhoCache, relTimeline, hyperframesBin, lerProjeto, gravarProjeto, carimbo, tipoDe } from './workspace.mjs';
 import { ENCODERS_GPU, encoderGpu, infoVideo, transcodificar, TONEMAP, TONEMAP_GPU } from './transcodificar.mjs';
-import { escreverModelo, lerTimelineDoRender as lerTimeline, lerTimelineConferida, validarTimeline } from './timeline.mjs';
+import { escreverModelo, guardarVersaoTimeline, lerTimelineDoRender as lerTimeline, lerTimelineConferida, validarTimeline } from './timeline.mjs';
 import { normalizarSaida, kbpsDe, argsVideo, limparNome, etiquetaDeCor } from './exportacao.mjs';
 import { motivosSemFfmpeg, planoFfmpeg, prepararAuxiliares, trechosDeExportacao, recortarTimeline } from './exportar-ffmpeg.mjs';
 import { entradaDoRender } from './pacote-remotion.mjs';
@@ -264,6 +264,7 @@ const emAndamento = new Map(); // "id|modo|formato" -> promessa
 // A GPU de 4 GB não aguenta dois renders juntos: os pedidos entram numa fila única. Pedir de novo o mesmo render
 // enquanto ele roda não inicia outro; pedir depois, sem nada mudar, devolve o arquivo pronto.
 export function renderizar(id, opcoes = {}, onEvento, sinal) {
+  guardarVersaoTimeline(id, 'antes do render');
   const s = carregar();
   const modo = opcoes.modo ?? s.renderModo;
   const { codec, formato } = normalizarSaida({ codec: opcoes.codec ?? s.renderCodec, formato: opcoes.formato ?? s.renderFormato });
@@ -568,7 +569,8 @@ export async function preRenderizarTrechos(id, { sinal, onLinha } = {}) {
 // trocado pelo do ffmpeg, montado igual ao do motor rápido (o vídeo é copiado, sem recodificar).
 async function somDoAbaixar(id, saida, tmp, opts) {
   const t = lerTimeline(id);
-  if (!t.trilhas.some((tr) => tr.itens.some((i) => i.abaixar != null && !i.desativado))) return;
+  // Também com volume animado (keyframes de volume): o OTIO leva só um ganho fixo por clipe.
+  if (!t.trilhas.some((tr) => tr.itens.some((i) => (i.abaixar != null || i.keyframes?.volume?.length) && !i.desativado))) return;
   const s = carregar();
   const assets = caminhoAssets(id);
   const infos = {};
@@ -579,7 +581,7 @@ async function somDoAbaixar(id, saida, tmp, opts) {
   fs.writeFileSync(grafo, plano.grafo);
   const ext = path.extname(saida).toLowerCase();
   const destino = path.join(tmp, 'com-abaixar' + ext);
-  await etapa('Montando o som (música sob a voz)', s.ffmpegPath, [
+  await etapa('Montando o som (música sob a voz e volume animado)', s.ffmpegPath, [
     // O vídeo pronto entra por último: o grafo conta as entradas a partir de 0.
     '-y', '-hide_banner', '-stats', ...plano.entradas.flat(), '-i', saida, '-/filter_complex', grafo,
     '-map', `${plano.entradas.length}:v`, '-map', '[aout]', '-c:v', 'copy', '-t', String(plano.duracao),
@@ -811,6 +813,8 @@ async function executarRender(id, { modo, formato, codec, motor: motorPedido, fp
       fs.copyFileSync(ajustado, saida);
     }
     if (normalizar && !semAudio) await normalizarVolume(saida, tmp, opts);
+    // Sem padronizar não há limite de pico (o loudnorm põe −1 dBTP): avisa se o som chegou a 0 dB e distorce.
+    else if (!semAudio) await avisarClipping(saida, opts);
   } finally {
     soltarPublica();
     fs.rmSync(tmp, { recursive: true, force: true });
@@ -829,6 +833,12 @@ async function executarRender(id, { modo, formato, codec, motor: motorPedido, fp
   gravarProjeto(atual);
   onEvento?.({ etapa: 'Pronto', progresso: 1 });
   return { arquivo: saida, preview, segundos, etapas: temposAtual };
+}
+
+export async function avisarClipping(arquivo, opts) {
+  const r = await rodar(carregar().ffmpegPath, ['-hide_banner', '-nostats', '-i', arquivo, '-vn', '-af', 'volumedetect', '-f', 'null', '-'], { sinal: opts.sinal }).catch(() => null);
+  const pico = Number(r?.cauda.match(/max_volume:\s*(-?[\d.]+) dB/)?.[1]);
+  if (Number.isFinite(pico) && pico >= -0.1) opts.onEvento?.({ log: `Aviso: o som chega a ${pico.toFixed(1)} dB e pode distorcer (clipping). Baixe a música ou marque "Padronizar volume (−14 LUFS)" ao exportar.` });
 }
 
 // Volume padronizado das redes (Reels, TikTok, YouTube tocam a −14 LUFS): mede o som inteiro e aplica o ganho numa

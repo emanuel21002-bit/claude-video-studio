@@ -14,8 +14,8 @@ import { gerarLegendas, resumoLegendas } from './timeline.mjs';
 import { whisperDisponivel, transcrever } from './transcricao.mjs';
 import { transcreverVideo, transcricaoDoArquivo } from './transcricao-video.mjs';
 import { transcreverTimeline } from './transcricao-timeline.mjs';
-import { novaTimeline, escreverBriefing, caminhoAssets, garantirSkills } from './workspace.mjs';
-import { importarParaProjeto } from './timeline.mjs';
+import { duplicarTimeline, novaTimeline, escreverBriefing, caminhoAssets, garantirSkills } from './workspace.mjs';
+import { importarParaProjeto, guardarVersaoTimeline } from './timeline.mjs';
 import os from 'node:os';
 
 const require = createRequire(import.meta.url);
@@ -98,6 +98,7 @@ FERRAMENTAS DO APP:
 ${p.referencias?.length ? '- mcp__studio__ver_referencia — estuda o material de referência que o usuário enviou: quadros com o segundo, duração e instantes dos cortes. Chame uma vez antes de montar (de novo só com momentos específicos) e reproduza a linguagem de edição dela (ritmo, legendas, transições, cores, efeitos), nunca o conteúdo. Ao salvar o estilo, inclua na receita o que aprendeu da referência.\n' : ''}
 ${p.timeline ? '- mcp__studio__resumo_timeline — a timeline sem as palavras das legendas; com ids, os itens completos.\n- mcp__studio__editar_timeline — altera, adiciona ou remove itens pelo id.\n' : ''}- mcp__studio__transcrever — transcreve com o Whisper do app (sem ffmpeg nem Whisper por fora): sem arquivos, tudo o que toca na timeline, com os tempos dela; com arquivos, os áudios/vídeos pedidos, com os tempos de cada arquivo. Use quando o usuário pedir transcrição ou legendas de um áudio que ainda não tem transcrição.
 - FOTOS E VÍDEOS DA INTERNET (b-roll, fundos, ícones): procure com mcp__studio__buscar_midia (Pexels e Pixabay se o usuário pôs a chave nas Configurações; sem chave, Openverse para fotos e Wikimedia Commons para fotos e vídeos) e traga com mcp__studio__baixar_midia, que põe o arquivo nos materiais do projeto. Para outro site, use WebSearch e WebFetch para achar o endereço direto do arquivo. Prefira mídia de uso livre e diga ao usuário a fonte e a licença. Nunca baixe por Bash, curl ou PowerShell. Se precisar de vídeo do Pexels/Pixabay e não houver chave, peça ao usuário para colar a chave grátis em Configurações.
+- mcp__studio__duplicar_timeline — copia a timeline aberta para uma nova (variações, como ganchos alternativos); depois edite a cópia passando "timeline" com o rótulo.
 - mcp__studio__nova_timeline — cria uma timeline nova no projeto a partir de um áudio de narração (arquivo dos materiais ou um caminho que o usuário mandou), já transcrita e com BRIEFING.md próprio, no mesmo estilo e formato da aberta. Depois monte nela passando "timeline" com o rótulo devolvido. Arquivos que o usuário arrasta para o chat chegam como [Arquivos enviados: …] e já estão em ${relAssets(p.id)}/.
 ${p.timeline ? '- mcp__studio__gerar_legendas — cria a trilha de legendas a partir da transcrição, seguindo os pedaços de narração que estão na timeline.\n' : ''}- mcp__studio__salvar_estilo — guarda o estilo deste vídeo como preset reutilizável no app. Use quando o usuário pedir para salvar o estilo. Escreva as instruções como receita completa e concreta (fontes, tamanhos, posições, cores em hex, ritmo de cortes, transições, efeitos), para outro vídeo sair igual sem ver este código.
 
@@ -192,6 +193,7 @@ export async function conversar(id, mensagem, onEvento, { chat = false, tarefa =
   const controle = new AbortController();
   emExecucao.set(id, controle);
   if (chat) emExecucao.set(chaveChat(id), controle);
+  guardarVersaoTimeline(id, `antes do Claude: ${String(mensagem ?? '').trim().replace(/\s+/g, ' ').slice(0, 80)}`);
 
   const tlParam = z.string().optional().describe('Rótulo ou id da timeline. Sem isto vale a timeline aberta agora no app.');
   const resolver = (nome) => {
@@ -522,6 +524,20 @@ export async function conversar(id, mensagem, onEvento, { chat = false, tarefa =
         },
       ),
       tool(
+        'duplicar_timeline',
+        'Copia a timeline aberta (montagem, legendas, BRIEFING) para uma timeline nova do mesmo projeto, sem copiar materiais. Use para variações (ex.: ganchos diferentes); depois edite a cópia passando "timeline" com o rótulo devolvido.',
+        { rotulo: z.string().min(1).max(60).describe('Nome da cópia, ex.: "Gancho 2 - pergunta".') },
+        async ({ rotulo }) => {
+          try {
+            const view = duplicarTimeline(id, rotulo);
+            onEvento({ tipo: 'timelines' });
+            return { content: [{ type: 'text', text: `Timeline "${view.rotulo}" criada em ${relTimeline(view.id)}/. Edite passando timeline: "${view.rotulo}".` }] };
+          } catch (e) {
+            return { content: [{ type: 'text', text: e.message }], isError: true };
+          }
+        },
+      ),
+      tool(
         'salvar_estilo',
         'Salva o estilo de edição como preset do app, para o usuário escolher em vídeos futuros.',
         {
@@ -599,7 +615,7 @@ export async function conversar(id, mensagem, onEvento, { chat = false, tarefa =
         allowedTools: [
           ...basicas, ...(precisaBash ? ['Bash'] : []),
           'mcp__studio__renderizar', 'mcp__studio__ver_quadros', 'mcp__studio__ver_materiais', 'mcp__studio__listar_pack', 'mcp__studio__usar_do_pack', 'mcp__studio__ver_referencia', 'mcp__studio__resumo_timeline', 'mcp__studio__editar_timeline', 'mcp__studio__gerar_legendas', 'mcp__studio__salvar_estilo',
-          'mcp__studio__transcrever', 'mcp__studio__nova_timeline', 'mcp__studio__buscar_midia', 'mcp__studio__baixar_midia', 'mcp__studio__importar_arquivos',
+          'mcp__studio__transcrever', 'mcp__studio__nova_timeline', 'mcp__studio__duplicar_timeline', 'mcp__studio__buscar_midia', 'mcp__studio__baixar_midia', 'mcp__studio__importar_arquivos',
         ],
         stderr: (d) => onEvento({ tipo: 'log', texto: d }),
       },

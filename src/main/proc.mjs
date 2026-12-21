@@ -2,7 +2,8 @@ import { spawn } from 'node:child_process';
 import os from 'node:os';
 
 // Exportações em andamento: trabalho de fundo pesado (cópias leves) espera, para não disputar GPU e CPU com elas.
-export const trabalhoPesado = { renders: 0 };
+// tocando: a prévia está tocando; o trabalho de fundo espera para ela não engasgar na placa de vídeo.
+export const trabalhoPesado = { renders: 0, tocando: false };
 
 // Roda um processo e entrega cada linha de saída (stdout + stderr) para onLinha.
 // Resolve com { codigo, cauda } — cauda são as últimas linhas, para mensagens de erro.

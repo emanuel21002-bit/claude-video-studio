@@ -692,14 +692,14 @@ export async function timelineEmBranco(id) {
 }
 
 // Cópia editável da montagem: só os dados da timeline, nunca os materiais. Conversa e renders começam do zero.
-export function duplicarTimeline(id) {
+export function duplicarTimeline(id, nome) {
   const atual = lerProjeto(id);
   const projeto = lerDoDisco(atual.projetoId);
-  const rotulo = `${atual.rotulo} (cópia)`;
+  const rotulo = String(nome ?? '').trim().slice(0, 80) || `${atual.rotulo} (cópia)`;
   const timelineId = pastaNovaDeTimeline(projeto, rotulo);
   const origem = caminhoTimeline(id);
   const destino = path.join(dirs().projetos, atual.projetoId, 'timelines', timelineId);
-  const deFora = new Set(['renders', '.previa', 'filmcraft', 'assets']);
+  const deFora = new Set(['renders', '.previa', 'filmcraft', 'assets', '.versoes']);
   fs.mkdirSync(path.join(destino, 'renders'), { recursive: true });
   for (const nome of fs.readdirSync(origem)) {
     if (!deFora.has(nome)) fs.cpSync(path.join(origem, nome), path.join(destino, nome), { recursive: true });

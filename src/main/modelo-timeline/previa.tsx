@@ -10,6 +10,8 @@ const Previa = forwardRef<any, { inicial: any; baseAssets: string; proxiesInicia
   ({ inicial, baseAssets, proxiesIniciais, frameInicial, aoQuadro, aoTocar }, ref) => {
     const [timeline, setTimeline] = useState(inicial);
     const [proxies, setProxies] = useState(proxiesIniciais);
+    // J/K/L: negativa toca de trás para frente (o Player aceita de -4 a 4).
+    const [taxa, setTaxa] = useState(1);
     const player = useRef<PlayerRef>(null);
     const ligado = useRef(false);
 
@@ -21,6 +23,7 @@ const Previa = forwardRef<any, { inicial: any; baseAssets: string; proxiesInicia
       alternar: () => player.current?.toggle(),
       irPara: (f: number) => player.current?.seekTo(f),
       tocando: () => player.current?.isPlaying() ?? false,
+      velocidade: setTaxa,
     }));
 
     const aoMontar = (r: PlayerRef | null) => {
@@ -45,11 +48,13 @@ const Previa = forwardRef<any, { inicial: any; baseAssets: string; proxiesInicia
         durationInFrames={Math.ceil(duracaoTimeline(timeline) * timeline.fps)}
         style={{ width: '100%', height: '100%' }}
         initialFrame={frameInicial}
+        playbackRate={taxa}
         acknowledgeRemotionLicense
         clickToPlay={false}
         doubleClickToFullscreen={false}
         spaceKeyToPlayOrPause={false}
-        numberOfSharedAudioTags={12}
+        // Os áudios pré-montados (1 s antes de tocar) também ocupam tag: 12 acabava com muitos efeitos sonoros juntos.
+        numberOfSharedAudioTags={24}
       />
     );
   },

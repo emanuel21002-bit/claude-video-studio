@@ -20,10 +20,11 @@ import { whisperDisponivel, transcrever, transcreverArquivo } from './transcrica
 import { listarTranscricoes, transcreverVideo } from './transcricao-video.mjs';
 import { transcreverTimeline, lerTranscricaoDaTimeline } from './transcricao-timeline.mjs';
 import { aplicarPreMontagem } from './pre-montagem.mjs';
-import { agendarSegundoPlano, pararSegundoPlano } from './segundo-plano.mjs';
-import { iniciarPontePremiere, instalarPainelPremiere, configurarPremiere, notificarPremiere, aoTerminarMontagem } from './premiere.mjs';
+import { agendarSegundoPlano, pararSegundoPlano, previaTocando } from './segundo-plano.mjs';
+import { iniciarPontePremiere, instalarPainelPremiere, configurarPremiere, notificarPremiere, aoTerminarMontagem, painelConectado, exportarSequencia, trazerDoPremiere } from './premiere.mjs';
 import { fontesDoSistema, minhasFontes, adicionarFontes, removerFonte, prepararFonte } from './fontes.mjs';
 import { renderizar, estimarRender } from './render.mjs';
+import { motivosSemFfmpeg } from './exportar-ffmpeg.mjs';
 import { conversar, cancelar, ocupado, chatOcupado, primeiraMensagem, claudeExe } from './agente.mjs';
 import { rodar } from './proc.mjs';
 import { abrirNoFilmcraft, trazerDoFilmcraft, filmcraftDisponivel } from './filmcraft.mjs';
@@ -31,7 +32,7 @@ import { encoderGpu, infoVideo, transcodificar } from './transcodificar.mjs';
 import { codificadoresDisponiveis } from './codificadores.mjs';
 import { abrirPreviaHf, abrirStudioHf, fecharPreviaHf, fecharStudioHf } from './hfprevia.mjs';
 import { desfazerHf, editarTimelineHf, lerTimelineHf, refazerHf } from './hftimeline.mjs';
-import { lerTimeline, gravarTimeline, gerarLegendas, resumoLegendas, prepararPrevia, midiaDoArquivo, gerarProxyDe, importarParaProjeto, congelarQuadro } from './timeline.mjs';
+import { picosDoAudio, lerTimeline, gravarTimeline, gerarLegendas, resumoLegendas, prepararPrevia, midiaDoArquivo, gerarProxyDe, atualizarProxies, proxiesDoProjeto, importarParaProjeto, congelarQuadro, reverterTrecho, versoesDaTimeline, restaurarVersaoTimeline } from './timeline.mjs';
 import { salvarQuadro } from './ferramentas.mjs';
 
 const aqui = path.dirname(fileURLToPath(import.meta.url));
@@ -196,29 +197,79 @@ ipcMain.handle('escolherPastas', async () => {
 
 ipcMain.handle('narracoes:resolver', (_e, caminhos) => resolverNarracoes(caminhos));
 
-// ---------- LUTs (.cube) do Lumetri: ficam em assets/ do projeto, como os outros materiais ----------
+// ---------- LUTs (.cube) do Lumetri ----------
+// A timeline usa a LUT pelo nome do arquivo em assets/ do projeto (o render e o Filmcraft leem de lá). A biblioteca
+// (Claude Video Studio\luts\) guarda tudo o que já foi importado, para usar em qualquer projeto sem importar de novo:
+// escolher uma LUT dela copia o arquivo para assets/. Subpastas da biblioteca são categorias.
 
 const ehLut = (n) => /\.cube$/i.test(n);
+const pastaLuts = () => path.join(dirs().ws, 'luts');
+const IMPORTADAS = 'Importadas';
+
+// Copia para `dir`; o mesmo conteúdo não duplica, e nome igual com conteúdo diferente ganha um número.
+function guardarLut(dir, base, conteudo) {
+  fs.mkdirSync(dir, { recursive: true });
+  let nome = `${base}.cube`;
+  for (let n = 2; fs.existsSync(path.join(dir, nome)) && !fs.readFileSync(path.join(dir, nome)).equals(conteudo); n++) nome = `${base} (${n}).cube`;
+  if (!fs.existsSync(path.join(dir, nome))) fs.writeFileSync(path.join(dir, nome), conteudo);
+  return nome;
+}
+
 ipcMain.handle('lut:listar', (_e, id) => {
   const dir = caminhoAssets(id);
   return fs.existsSync(dir) ? fs.readdirSync(dir).filter(ehLut).sort((a, b) => a.localeCompare(b)) : [];
 });
-// Copia as LUTs escolhidas para assets/; o mesmo arquivo de novo não duplica, e nome igual com conteúdo diferente
-// ganha um número, para não sobrescrever o que outra timeline usa.
+
+// [{ categoria, nome }]: arquivos soltos na raiz vão para "Importadas".
+ipcMain.handle('lut:biblioteca', () => {
+  const raiz = pastaLuts();
+  // Primeira vez: a biblioteca começa com as LUTs já carregadas nos projetos.
+  if (!fs.existsSync(raiz)) {
+    fs.mkdirSync(path.join(raiz, IMPORTADAS), { recursive: true });
+    const { projetos } = dirs();
+    for (const p of fs.existsSync(projetos) ? fs.readdirSync(projetos) : []) {
+      const assets = path.join(projetos, p, 'assets');
+      if (!fs.existsSync(assets)) continue;
+      for (const n of fs.readdirSync(assets).filter(ehLut)) {
+        try {
+          guardarLut(path.join(raiz, IMPORTADAS), path.basename(n, path.extname(n)), fs.readFileSync(path.join(assets, n)));
+        } catch {}
+      }
+    }
+  }
+  const lista = [];
+  for (const e of fs.readdirSync(raiz, { withFileTypes: true })) {
+    if (e.isFile() && ehLut(e.name)) lista.push({ categoria: IMPORTADAS, nome: e.name });
+    else if (e.isDirectory()) for (const n of fs.readdirSync(path.join(raiz, e.name)).filter(ehLut)) lista.push({ categoria: e.name, nome: n });
+  }
+  return lista.sort((a, b) => a.categoria.localeCompare(b.categoria) || a.nome.localeCompare(b.nome));
+});
+
+// Traz uma LUT da biblioteca para assets/ do projeto e devolve o nome que a timeline deve usar.
+ipcMain.handle('lut:usar', (_e, { id, categoria, nome }) => {
+  const raiz = pastaLuts();
+  const origem = path.resolve(raiz, categoria === IMPORTADAS ? '' : categoria, nome);
+  if (!origem.startsWith(path.resolve(raiz) + path.sep) || !ehLut(origem) || !fs.existsSync(origem)) throw new Error('LUT não encontrada na biblioteca.');
+  return guardarLut(caminhoAssets(id), path.basename(nome, path.extname(nome)), fs.readFileSync(origem));
+});
+
+ipcMain.handle('lut:abrirBiblioteca', () => {
+  fs.mkdirSync(path.join(pastaLuts(), IMPORTADAS), { recursive: true });
+  return shell.openPath(pastaLuts());
+});
+
+// Importa para o projeto e também para a biblioteca ("Importadas"), para os próximos projetos.
 ipcMain.handle('lut:importar', async (_e, id) => {
   const r = await dialog.showOpenDialog(janela, { title: 'Carregar LUT', properties: ['openFile', 'multiSelections'], filters: [{ name: 'LUT 3D (.cube)', extensions: ['cube'] }] });
   if (r.canceled) return [];
-  const dir = caminhoAssets(id);
-  fs.mkdirSync(dir, { recursive: true });
   const nomes = [];
   for (const origem of r.filePaths) {
     const conteudo = fs.readFileSync(origem);
     if (!/LUT_3D_SIZE/i.test(conteudo.toString('utf8', 0, Math.min(conteudo.length, 65536)))) throw new Error(`${path.basename(origem)} não é uma LUT 3D (.cube com LUT_3D_SIZE).`);
     const base = path.basename(origem, path.extname(origem)).replace(/[^\w\- .()À-ú]/g, '_');
-    let nome = `${base}.cube`;
-    for (let n = 2; fs.existsSync(path.join(dir, nome)) && !fs.readFileSync(path.join(dir, nome)).equals(conteudo); n++) nome = `${base} (${n}).cube`;
-    if (!fs.existsSync(path.join(dir, nome))) fs.writeFileSync(path.join(dir, nome), conteudo);
-    nomes.push(nome);
+    const naBiblioteca = fs.existsSync(pastaLuts()) && fs.readdirSync(pastaLuts(), { recursive: true }).some((n) => ehLut(String(n)) && fs.readFileSync(path.join(pastaLuts(), String(n))).equals(conteudo));
+    if (!naBiblioteca) guardarLut(path.join(pastaLuts(), IMPORTADAS), base, conteudo);
+    nomes.push(guardarLut(caminhoAssets(id), base, conteudo));
   }
   return nomes;
 });
@@ -405,7 +456,8 @@ async function criarComFila(dados, log) {
 }
 
 // Timelines dentro de um projeto, sem o Claude e sem copiar materiais.
-const emUso = (id) => ocupado(id) || fila.includes(id) || preparando.has(id) || rendersManuais.has(id);
+const emLote = new Set(); // timelines que um render em lote está exportando agora
+const emUso = (id) => ocupado(id) || fila.includes(id) || preparando.has(id) || rendersManuais.has(id) || emLote.has(id);
 
 // Exclui um projeto inteiro (todas as timelines, materiais copiados, renders, prévias e cache) para liberar espaço.
 // Os arquivos originais que foram importados ficam onde estavam: só a pasta do projeto sai.
@@ -541,6 +593,7 @@ ipcMain.handle('render:todos', async (_e, { ids, chave, ...opcoes }) => {
       const nome = lerProjeto(id).nome;
       const lote = (e) => enviar('agente', { id, tipo: 'lote', indice: i + 1, total: ids.length, nome, ...e });
       lote({ etapa: 'Começando', progresso: 0 });
+      emLote.add(id);
       try {
         const r = await renderizar(id, opcoes, (e) => {
           enviar('agente', { id, tipo: 'render', ...e });
@@ -553,6 +606,8 @@ ipcMain.handle('render:todos', async (_e, { ids, chave, ...opcoes }) => {
         enviar('agente', { id, tipo: 'render', falhou: motivo });
         resultados.push({ id, nome, ok: false, erro: motivo });
         if (controle.signal.aborted) break;
+      } finally {
+        emLote.delete(id);
       }
     }
   } finally {
@@ -565,15 +620,42 @@ ipcMain.handle('render:cancelar-todos', (_e, chave) => lotesRender.get(chave)?.a
 
 // ---------- timeline ----------
 
-ipcMain.handle('timeline:ler', (_e, id) => lerTimeline(id));
+// Abrir outra timeline para a preparação de fundo da anterior: ela seguia decodificando 4K e disputava a máquina com a nova.
+let timelineAberta = null;
+let timerTodos = null;
+ipcMain.handle('timeline:ler', (_e, id) => {
+  if (id !== timelineAberta) {
+    pararSegundoPlano();
+    // Cópias inteiras de todos os vídeos do projeto, depois que as parciais da tela já tiveram a vez.
+    clearTimeout(timerTodos);
+    timerTodos = setTimeout(() => {
+      proxiesDoProjeto(id, (arquivo, caminho) => enviar('timeline:proxy-pronto', { id, arquivo, caminho }), () => timelineAberta === id).catch(() => {});
+    }, 15000);
+  }
+  timelineAberta = id;
+  return lerTimeline(id);
+});
+ipcMain.on('previa:tocando', (_e, tocando) => previaTocando(!!tocando));
 ipcMain.handle('filmcraft:abrir', (_e, { id, descartar }) => abrirNoFilmcraft(id, { descartar }, (l) => enviar('log', l)));
 ipcMain.handle('filmcraft:trazer', (_e, id) => trazerDoFilmcraft(id, (l) => enviar('log', l)));
 ipcMain.handle('timeline:salvar', (_e, { id, timeline }) => {
   // Pré-render em segundo plano: mídia otimizada e camada de textos ficam prontas para o export. Gravar sem mudança
   // (desfazer e refazer de volta ao mesmo ponto, um campo redigitado igual) não cancela o que já está rodando.
-  if (gravarTimeline(id, timeline)) agendarSegundoPlano(id, (l) => enviar('log', l));
+  if (gravarTimeline(id, timeline)) {
+    agendarSegundoPlano(id, (l) => enviar('log', l));
+    // Corte fora da cópia leve parcial: cópia nova em segundo plano, e a tela troca quando ficar pronta.
+    clearTimeout(timerProxies);
+    timerProxies = setTimeout(() => atualizarProxies(id, (arquivo, caminho) => enviar('timeline:proxy-pronto', { id, arquivo, caminho })).catch(() => {}), 1500);
+  }
+});
+let timerProxies = null;
+ipcMain.handle('timeline:versoes', (_e, id) => versoesDaTimeline(id));
+ipcMain.handle('timeline:restaurarVersao', (_e, { id, nome }) => {
+  if (emUso(id)) throw new Error('Esta timeline está em uso: espere o Claude ou o render terminar.');
+  return restaurarVersaoTimeline(id, nome);
 });
 ipcMain.handle('timeline:previa', (_e, id) => prepararPrevia(id));
+ipcMain.handle('timeline:picos', (_e, { id, arquivo }) => picosDoAudio(id, arquivo).catch(() => null));
 ipcMain.handle('hfprevia:abrir', (_e, id) => abrirPreviaHf(id, (qual) => enviar('hfprevia:mudou', { id: qual })));
 ipcMain.handle('hfprevia:fechar', () => fecharPreviaHf());
 ipcMain.handle('hftimeline:ler', (_e, id) => lerTimelineHf(id));
@@ -598,7 +680,8 @@ ipcMain.handle('hfstudio:abrir', async (_e, id) => {
   janelaStudio.removeMenu();
   janelaStudio.maximize();
   janelaStudio.webContents.setWindowOpenHandler(({ url: u }) => {
-    shell.openExternal(u);
+    // A página é de terceiros: só links da web vão para o navegador, nada de file: ou outros protocolos.
+    if (/^https?:\/\//i.test(u)) shell.openExternal(u);
     return { action: 'deny' };
   });
   janelaStudio.on('closed', () => {
@@ -608,9 +691,80 @@ ipcMain.handle('hfstudio:abrir', async (_e, id) => {
   janelaStudio.loadURL(url);
   return true;
 });
+// Mídia offline: escolhe o arquivo certo e põe uma cópia em assets/ com o nome que a timeline usa.
+ipcMain.handle('material:religar', async (_e, { id, arquivo }) => {
+  // O nome vem da timeline (que o Claude também edita): nada de sair de assets/.
+  const pastaAssets = path.resolve(caminhoAssets(id));
+  const destino = path.resolve(pastaAssets, arquivo);
+  if (!destino.startsWith(pastaAssets + path.sep)) throw new Error('Arquivo fora da pasta do projeto.');
+  if (fs.existsSync(destino)) return true;
+  const ext = path.extname(arquivo).slice(1);
+  const r = await dialog.showOpenDialog(janela, { title: `Religar ${arquivo}`, properties: ['openFile'], filters: ext ? [{ name: ext.toUpperCase(), extensions: [ext] }, { name: 'Todos', extensions: ['*'] }] : [] });
+  if (r.canceled) return false;
+  fs.mkdirSync(path.dirname(destino), { recursive: true });
+  try { fs.linkSync(r.filePaths[0], destino); } catch { fs.copyFileSync(r.filePaths[0], destino); }
+  return true;
+});
+
+// ---------- cache: cópias leves, mídia otimizada e pré-renders; tudo é refeito quando falta ----------
+function pastasDeCache(projeto) {
+  const raiz = path.join(dirs().projetos, projeto);
+  const lista = [path.join(raiz, '.cache', 'proxy'), path.join(raiz, '.cache', 'otimizada')];
+  const tls = path.join(raiz, 'timelines');
+  for (const t of fs.existsSync(tls) ? fs.readdirSync(tls) : []) lista.push(path.join(tls, t, '.previas'), path.join(tls, t, '.render'));
+  return lista.filter((p) => fs.existsSync(p));
+}
+function tamanhoDe(p) {
+  let total = 0;
+  for (const e of fs.readdirSync(p, { withFileTypes: true, recursive: true })) {
+    if (e.isFile()) try { total += fs.statSync(path.join(e.parentPath ?? e.path, e.name)).size; } catch {}
+  }
+  return total;
+}
+const projetosNoDisco = () => (fs.existsSync(dirs().projetos) ? fs.readdirSync(dirs().projetos).filter((p) => !p.startsWith('.')) : []);
+ipcMain.handle('cache:tamanho', (_e, atual) => {
+  let total = 0;
+  let outros = 0;
+  for (const p of projetosNoDisco()) {
+    const t = pastasDeCache(p).reduce((a, d) => a + tamanhoDe(d), 0);
+    total += t;
+    if (p !== atual) outros += t;
+  }
+  return { total, outros };
+});
+// Apaga o cache de todos os projetos menos o aberto (a prévia dele usa as cópias leves agora).
+ipcMain.handle('cache:limpar', (_e, atual) => {
+  pararSegundoPlano();
+  let liberado = 0;
+  for (const p of projetosNoDisco()) {
+    if (p === atual) continue;
+    // Render ou montagem em andamento usa a pasta .render e as cópias leves: esse projeto fica para a próxima.
+    let ids = [];
+    try { ids = timelinesDoProjeto(`${p}/x`).map((t) => t.id); } catch {}
+    if (ids.some(emUso)) continue;
+    for (const d of pastasDeCache(p)) {
+      const t = tamanhoDe(d);
+      try {
+        fs.rmSync(d, { recursive: true, force: true });
+        liberado += t;
+      } catch {}
+    }
+  }
+  return liberado;
+});
+
 ipcMain.handle('timeline:midia', (_e, { id, arquivo, extras }) => midiaDoArquivo(id, arquivo, { extras }));
 ipcMain.handle('timeline:proxy', (_e, { id, arquivo }) => gerarProxyDe(id, arquivo).catch(() => null));
 ipcMain.handle('timeline:congelar', (_e, { id, arquivo, segundo }) => congelarQuadro(id, arquivo, segundo));
+// O que o motor rápido não cobre nesta timeline (vai para o Filmcraft ou o Remotion), para a janela de exportar dizer.
+ipcMain.handle('render:motivosRapido', (_e, id) => {
+  try {
+    return motivosSemFfmpeg(lerTimeline(id));
+  } catch {
+    return [];
+  }
+});
+ipcMain.handle('timeline:reverter', (_e, { id, arquivo, inicio, duracao }) => reverterTrecho(id, arquivo, inicio, duracao));
 // Salva o quadro do cursor em PNG: pergunta onde, começando na pasta de exportação.
 ipcMain.handle('timeline:salvarQuadro', async (_e, { id, segundo, nome }) => {
   const s = carregar();
@@ -634,8 +788,10 @@ ipcMain.handle('transcode:info', async (_e, arquivos) =>
   Promise.all(arquivos.map(async (a) => ({ arquivo: a, ...(await infoVideo(a)) }))),
 );
 
-ipcMain.handle('transcode:pasta', async () => {
-  const r = await dialog.showOpenDialog(janela, { properties: ['openDirectory', 'createDirectory'] });
+ipcMain.handle('transcode:pasta', async (_e, inicial) => {
+  // Abre na pasta já escolhida (se ainda existir), não na pasta padrão do Windows.
+  const defaultPath = typeof inicial === 'string' && inicial && fs.existsSync(inicial) ? inicial : undefined;
+  const r = await dialog.showOpenDialog(janela, { defaultPath, properties: ['openDirectory', 'createDirectory'] });
   return r.canceled ? null : r.filePaths[0];
 });
 
@@ -860,6 +1016,9 @@ app.whenReady().then(async () => {
   iniciarPontePremiere((l) => enviar('log', l));
 });
 
+ipcMain.handle('premiere:conectado', () => painelConectado());
+ipcMain.handle('premiere:enviar', (_e, id) => exportarSequencia(id, (l) => enviar('log', l)));
+ipcMain.handle('premiere:trazer', (_e, id) => trazerDoPremiere(id, (l) => enviar('log', l)));
 ipcMain.handle('premiere:instalar', () => instalarPainelPremiere(path.join(app.getAppPath(), 'src', 'premiere-cep')));
 app.on('window-all-closed', () => app.quit());
 app.on('will-quit', () => {

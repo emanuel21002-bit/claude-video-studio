@@ -107,7 +107,8 @@ export function infoVideo(arquivo) {
     return sondarVideo(arquivo);
   }
   const pronta = lerGuardadas().get(chave);
-  if (pronta) return Promise.resolve(pronta);
+  // Leituras de antes de guardar o fps são refeitas uma vez: sem ele a cópia leve não pula quadros.
+  if (pronta && pronta.fps !== undefined) return Promise.resolve(pronta);
   if (emAndamento.has(chave)) return emAndamento.get(chave);
   const tarefa = sondarVideo(arquivo).then((info) => {
     emAndamento.delete(chave);
@@ -121,6 +122,11 @@ export function infoVideo(arquivo) {
   emAndamento.set(chave, tarefa);
   return tarefa;
 }
+
+const fpsDe = (r) => {
+  const [n, q] = String(r ?? '0').split('/').map(Number);
+  return q ? n / q : n || 0;
+};
 
 async function sondarVideo(arquivo) {
   await pegarVaga();
@@ -143,6 +149,7 @@ async function sondarVideo(arquivo) {
       // A da imagem: no iPhone o contêiner pode durar mais que o vídeo, e cortar até lá dá quadro preto no fim do take.
       duracao: duracaoDaImagem(j),
       pixFmt: v?.pix_fmt ?? null,
+      fps: fpsDe(v?.avg_frame_rate),
       hdr: ['arib-std-b67', 'smpte2084'].includes(v?.color_transfer),
       temAudio: !!j.streams?.find((s) => s.codec_type === 'audio'),
     };

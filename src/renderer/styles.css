@@ -756,7 +756,7 @@ body.no-projeto .vista.editor.ativa { height: 100%; }
 .fonte-fechar { padding: 0 6px; border: none; background: transparent; font-size: 16px; color: var(--fraco); }
 .fonte-tela { position: relative; flex: 1; min-height: 120px; background: #000; display: grid; place-items: center; overflow: hidden; }
 .fonte-tela video, .fonte-tela img { width: 100%; height: 100%; object-fit: contain; }
-.fonte-onda { position: absolute; inset: 20% 4%; background-repeat: no-repeat; background-size: 100% 100%; opacity: 0.9; pointer-events: none; }
+.fonte-tela canvas.fonte-ondas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; touch-action: none; }
 .fonte-trilho { position: relative; flex: none; height: 14px; background: #141414; border-top: 1px solid var(--borda); cursor: pointer; }
 .fonte-faixa { position: absolute; top: 3px; bottom: 3px; background: rgba(64, 150, 243, 0.45); border-left: 2px solid #4096f3; border-right: 2px solid #4096f3; pointer-events: none; }
 .fonte-cursor { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #5895ec; pointer-events: none; }
@@ -1456,3 +1456,182 @@ body { user-select: none; -webkit-user-drag: none; }
 input, textarea, select, [contenteditable="true"], [contenteditable=""] { user-select: text; }
 .tempo-arrastavel { cursor: ew-resize; }
 .tempo-arrastavel:hover { color: var(--texto, #fff); }
+
+
+/* ===================================================================
+   Acabamento de editor profissional (dez/2026): grafite com profundidade,
+   botões da timeline sem caixa, timecode em destaque e cores de clipe
+   na convenção dos NLEs (vídeo azul, áudio verde, gráficos em vinho/roxo).
+   Só cor, borda e espaçamento: o layout dos painéis (dock) não muda.
+   ========================================================================== */
+:root {
+  --fundo: #161618;
+  --painel: #1c1c1f;
+  --painel-2: #26262b;
+  --borda: #2c2c31;
+  --texto: #e6e6e9;
+  --fraco: #a3a3ab;
+  --apagado: #6b6b74;
+  --acento: #3d7bf2;
+  --acento-2: #5b93f6;
+  --campo: #111113;
+  --audio: #2f8a68;
+}
+body { -webkit-font-smoothing: antialiased; }
+
+/* barras de rolagem finas e escuras */
+* { scrollbar-width: thin; scrollbar-color: #3a3a41 transparent; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: #3a3a41; border: 3px solid transparent; border-radius: 10px; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background-color: #4c4c55; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+
+/* foco visível só pelo teclado */
+button:focus-visible, select:focus-visible { outline: 2px solid var(--acento-2); outline-offset: 1px; }
+
+/* cabeçalho e barra do editor */
+.topo, .vista.editor .cab-editor { background: #19191c; }
+.vista.editor .cab-editor { padding: 6px 12px; }
+button { transition: background-color 90ms, border-color 90ms, color 90ms; }
+button.primario { background: var(--acento); border-color: var(--acento); }
+button.primario:hover:not(:disabled) { background: var(--acento-2); border-color: var(--acento-2); }
+
+/* painéis: cantos e abas com sublinhado na cor de destaque */
+.dock-raiz { padding: 4px; gap: 0; background: #0b0b0c; }
+.dock-divisor { background: #0b0b0c; }
+.dock-grupo { border-radius: 6px; background: var(--painel); box-shadow: inset 0 0 0 1px #24242a; }
+.dock-abas { height: 32px; background: #19191c; border-bottom: 1px solid #0b0b0c; }
+.dock-aba { font-size: 12px; letter-spacing: 0.01em; }
+.dock-aba.ativo { color: #fff; }
+.dock-aba.ativo::after { left: 8px; right: 8px; bottom: 0; height: 2px; border-radius: 2px 2px 0 0; background: var(--acento-2); }
+
+/* barra da timeline: botões sem caixa, como no Premiere e no Resolve */
+.tl-barra { gap: 2px; padding: 4px 8px; background: #19191c; border-bottom: 1px solid #0b0b0c; }
+.tl-barra button { background: transparent; border-color: transparent; color: var(--fraco); border-radius: 4px; }
+.tl-barra button:hover:not(:disabled) { background: var(--painel-2); border-color: transparent; color: var(--texto); }
+.tl-barra button.ativo, .tl-ferramentas button.ativo { background: rgba(61, 123, 242, 0.18); color: var(--acento-2); border-color: transparent; }
+.tl-barra .tl-tocar { color: var(--texto); }
+.tl-barra select { background: var(--campo); border-color: var(--borda); }
+.tl-sep { width: 1px; height: 18px; margin: 0 6px; background: var(--borda); flex: none; }
+.tl-ferramentas { padding: 1px; border-radius: 5px; background: var(--campo); }
+.tl-ima.ativo { color: var(--acento-2); }
+
+/* timecode grande e legível */
+.tl-tempo { font: 600 13px/1 "Cascadia Mono", Consolas, monospace; letter-spacing: 0.02em; margin: 0 6px; }
+#tl-tempo, #hftl-tempo { color: var(--acento-2); }
+
+/* régua e cabeçalhos das faixas */
+.tl-regua-linha { background: #19191c; }
+.tl-cab { background: #1a1a1d; border-right-color: #0b0b0c; color: var(--fraco); }
+.tl-linha:nth-child(even) .tl-cab { background: #1c1c20; }
+.tl-codigo { background: #335fb0; border-radius: 3px; }
+.tipo-audio .tl-codigo { background: var(--audio); }
+
+/* clipes: tons mais sóbrios, canto leve e brilho no topo para separar clipes vizinhos */
+.tl-item { border-radius: 3px; border-color: rgba(255, 255, 255, 0.1); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08); }
+.item-video { background: #2f5680; }
+.item-imagem { background: #45558f; }
+.item-texto { background: #8a2f4f; }
+.item-legenda { background: #5b4590; }
+.item-bloco { background: #7d2e55; }
+.item-audio { background: #256b52; }
+
+/* agulha vermelha, como no Resolve: não some no meio dos clipes azuis */
+.tl-cursor { background: #ff4d4d; }
+.tl-cursor::before { border-top-color: #ff4d4d; }
+
+/* prévia: fundo preto puro e aviso discreto */
+.painel-previa { background: #0e0e10; }
+.painel-previa .player { background: #000; }
+
+/* Por cima da prévia: zonas seguras do Reels/TikTok e o selo PROXY (fora da composição, não vai para o render). */
+#previa-sobre { position: absolute; pointer-events: none; z-index: 3; }
+#previa-sobre[hidden], #previa-sobre [hidden] { display: none; }
+.ps-zonas { position: absolute; inset: 0; }
+.ps-z { position: absolute; background: rgba(255, 70, 70, 0.18); outline: 1px dashed rgba(255, 110, 110, 0.75); outline-offset: -1px; display: flex; align-items: center; justify-content: center; }
+.ps-z span { font: 600 10px/1.2 "Segoe UI", sans-serif; color: rgba(255, 220, 220, 0.9); text-shadow: 0 1px 2px #000; text-align: center; padding: 2px; }
+.ps-topo { left: 0; right: 0; top: 0; height: var(--topo); }
+.ps-base { left: 0; right: 0; bottom: 0; height: var(--base); }
+.ps-direita { right: 0; width: var(--direita); top: var(--direita-de); bottom: var(--base); }
+.ps-direita span { writing-mode: vertical-rl; }
+.ps-proxy { position: absolute; top: 6px; left: 6px; font: 700 9px/1 Consolas, monospace; letter-spacing: 0.08em; color: #ffd166; background: rgba(0, 0, 0, 0.6); border: 1px solid rgba(255, 209, 102, 0.6); border-radius: 3px; padding: 3px 5px; pointer-events: auto; cursor: help; }
+#tl-zonas.ativo { color: var(--acento, #5b93f6); }
+
+/* Colar atributos */
+.dlg-atributos { min-width: 380px; }
+.ca-origem { color: var(--texto-2, #a0a0a8); font-size: 12px; margin: 0 0 10px; }
+.ca-grupos { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; }
+.ca-grupos label { display: flex; flex-direction: row; align-items: center; justify-content: flex-start; gap: 8px; cursor: pointer; text-align: left; margin: 0; }
+.ca-grupos input[type="checkbox"] { width: 14px; height: 14px; padding: 0; flex: none; margin: 0; accent-color: var(--acento); }
+.ca-grupos label { color: var(--texto); }
+
+/* Mídia offline e cache */
+.tl-item.offline { background: repeating-linear-gradient(45deg, #5a1d1d 0 6px, #3d1414 6px 12px) !important; outline: 1px solid #ff5c5c; }
+.material.offline { outline: 1px solid #ff5c5c; }
+.material.offline .material-info { color: #ff8080; }
+.material-religar { position: absolute; left: 4px; top: 4px; font-size: 11px; padding: 2px 6px; background: #b33; color: #fff; border: none; border-radius: 4px; }
+.cfg-cache { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12px; color: var(--fraco); }
+
+/* Edição pelo texto (janela de transcrição, sem modal: a timeline segue usável) */
+#dlg-transcricao[open]:not(:modal) { position: fixed; inset: 70px 16px auto auto; margin: 0; z-index: 50; max-height: calc(100vh - 100px); width: min(560px, 46vw); box-shadow: 0 12px 40px rgba(0, 0, 0, 0.55); }
+.tt-edicao { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 6px 0; }
+.tt-dica { flex: 1; font-size: 11px; color: var(--fraco); min-width: 180px; }
+.tt-palavra { cursor: text; border-radius: 3px; user-select: none; }
+.tt-palavra:hover { background: rgba(255, 255, 255, 0.08); }
+.tt-palavra.sel { background: rgba(91, 147, 246, 0.45); }
+.tt-palavra.sug { text-decoration: line-through; text-decoration-color: #ff6b6b; text-decoration-thickness: 2px; color: #ff9d9d; }
+.tt-palavra.atual { outline: 1px solid #ffd166; }
+.tt-tempo { cursor: pointer; }
+.tt-sugestoes { display: flex; flex-direction: column; gap: 4px; max-height: 170px; overflow: auto; padding: 8px; margin-bottom: 6px; border: 1px solid var(--borda); border-radius: 6px; font-size: 12px; }
+.tt-sugestoes label { display: flex; flex-direction: row; align-items: center; gap: 6px; color: var(--texto); }
+.tt-sugestoes input[type="checkbox"] { width: 14px; height: 14px; padding: 0; margin: 0; flex: none; }
+.tt-sugestoes a { color: #7fb0ff; cursor: pointer; font-family: Consolas, monospace; }
+.tt-sugestoes button { align-self: flex-end; margin-top: 4px; }
+
+/* Linha de volume nos clipes de áudio */
+.tl-volume { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; z-index: 2; }
+.tl-volume-linha { fill: none; stroke: #ffd166; stroke-width: 2; filter: drop-shadow(0 0 1px #000); }
+.tl-volume-pega { fill: none; stroke: transparent; stroke-width: 9; pointer-events: stroke; cursor: ns-resize; }
+.tl-volume-kf { fill: #ffd166; stroke: #3a2a00; stroke-width: 1; pointer-events: all; cursor: move; }
+.tl-item:not(.selecionado) .tl-volume-linha { opacity: 0.75; }
+
+/* Pedido só para um trecho */
+.chat-trecho { display: flex; align-items: center; gap: 6px; font-size: 11px; color: #ffd166; background: rgba(255, 209, 102, 0.1); border: 1px solid rgba(255, 209, 102, 0.4); border-radius: 5px; padding: 3px 4px 3px 8px; margin-bottom: 4px; }
+.chat-trecho span { flex: 1; }
+.chat-trecho button { padding: 0 6px; border: none; background: transparent; color: inherit; font-size: 14px; }
+.chat-trecho[hidden] { display: none; }
+
+/* Verificação antes de exportar */
+.exp-qa { border: 1px solid rgba(255, 209, 102, 0.45); background: rgba(255, 209, 102, 0.08); border-radius: 6px; padding: 6px 8px; font-size: 12px; max-height: 150px; overflow: auto; }
+.exp-qa-titulo { color: #ffd166; font-weight: 600; margin-bottom: 4px; }
+.exp-qa ul { margin: 0; padding: 0; list-style: none; }
+.exp-qa li { padding: 2px 4px; border-radius: 4px; cursor: pointer; }
+.exp-qa li:hover { background: rgba(255, 255, 255, 0.08); }
+.exp-qa li.qa-preto, .exp-qa li.qa-offline { color: #ff8a80; }
+
+.exp-motor-aviso { font-size: 11px; color: #ffd166; margin: -2px 0 4px; line-height: 1.35; }
+.exp-motor-aviso[hidden] { display: none; }
+
+.ca-fonte { display: flex; align-items: center; gap: 8px; font-size: 12px; margin-bottom: 6px; }
+.ca-fonte select { flex: 1; }
+
+/* ---------- Compacto (dez/2026): rótulo e valor lado a lado, menos ar entre linhas ---------- */
+/* Propriedades: a coluna do nome tem largura fixa e o valor vem logo depois dela, em vez de ir para a borda direita. */
+.pr-cabecalho { padding: 0 0 6px; margin-bottom: 2px; }
+.pr-grupo > summary { padding: 5px 2px; }
+.pr-corpo { padding: 0 2px 6px 8px; }
+.pr-linha { grid-template-columns: 16px 112px auto auto 16px; justify-content: start; column-gap: 6px; min-height: 22px; border-radius: 3px; }
+.pr-valores { justify-content: flex-start; gap: 8px; }
+.pr-corpo > label { grid-template-columns: 112px minmax(0, 180px) auto; justify-content: start; padding-left: 22px; margin-top: 2px; min-height: 24px; }
+.pr-corpo > label > textarea, .pr-corpo > label > select[multiple] { grid-column: 2 / -1; }
+.pr-corpo > label > select, .pr-corpo > label > input:not([type='checkbox']):not([type='color']) { padding: 2px 6px; height: 24px; margin-top: 0; }
+.pr-corpo > label > input[type='color'] { height: 22px; width: 44px; }
+
+/* Geral: botões, campos e títulos um pouco mais justos. */
+button { padding: 6px 12px; }
+button.icone { padding: 4px 8px; }
+input, textarea, select { padding: 6px 8px; }
+h3 { margin: 16px 0 6px; }
+.sub { margin: 0 0 12px; }
+.inspetor label { margin-top: 6px; }
+.inspetor button { margin-top: 8px; padding: 5px; }

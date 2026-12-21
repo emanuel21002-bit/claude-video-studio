@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useLayoutEffect, useMemo } from 'react';
 import {
-  AbsoluteFill, Audio, Img, OffthreadVideo, Sequence, staticFile, interpolate, spring, useCurrentFrame, useVideoConfig, delayRender, continueRender,
+  AbsoluteFill, Audio, Img, OffthreadVideo, Sequence, staticFile, interpolate, spring, useCurrentFrame, useVideoConfig, delayRender, continueRender, getRemotionEnvironment,
 } from 'remotion';
 import { loadFont as anton } from '@remotion/google-fonts/Anton';
 import { loadFont as bebas } from '@remotion/google-fonts/BebasNeue';
@@ -457,25 +457,61 @@ function estiloTexto(e: any = {}): React.CSSProperties {
   };
 }
 
+// Quebra as palavras em linhas de até `max` caracteres (sem cortar palavra). Sem limite, uma linha só e o navegador quebra.
+export function linhasDaLegenda<T extends { texto: string }>(palavras: T[], max?: number): T[][] {
+  if (!max) return [palavras];
+  const linhas: T[][] = [];
+  let atual: T[] = [];
+  let tam = 0;
+  for (const p of palavras) {
+    const extra = (atual.length ? 1 : 0) + p.texto.length;
+    if (atual.length && tam + extra > max) {
+      linhas.push(atual);
+      atual = [];
+      tam = 0;
+    }
+    tam += (atual.length ? 1 : 0) + p.texto.length;
+    atual.push(p);
+  }
+  if (atual.length) linhas.push(atual);
+  return linhas;
+}
+
+// Destaque da palavra falada: cor (padrão), fundo colorido atrás dela ou cor + aumentar.
+function estiloDestaque(e: any, ativa: boolean): React.CSSProperties | undefined {
+  if (!ativa || !e.corDestaque) return undefined;
+  if (e.destaque === 'fundo') return { background: e.corDestaque, borderRadius: '0.18em', padding: '0 0.12em', margin: '0 -0.12em', WebkitTextStroke: '0px transparent' };
+  if (e.destaque === 'escala') return { color: e.corDestaque, display: 'inline-block', transform: 'scale(1.15)' };
+  return { color: e.corDestaque };
+}
+
 function Legenda({ item }: { item: any }) {
   const frame = useCurrentFrame();
   const { fps, width } = useVideoConfig();
   const t = frame / fps;
   const e = item.estilo ?? {};
-  const palavras: any[] | undefined = item.palavras;
+  // Texto digitado sem tempos nem limite: como foi escrito, com as quebras de linha manuais.
+  if (!item.palavras?.length && !e.caracteresPorLinha) return <div style={{ ...estiloTexto(e), maxWidth: width * 0.86 }}>{item.texto}</div>;
+  const palavras: any[] = item.palavras?.length
+    ? item.palavras
+    : String(item.texto ?? '').split(/\s+/).filter(Boolean).map((texto: string) => ({ texto }));
+  const linhas = linhasDaLegenda(palavras, e.caracteresPorLinha);
   return (
     <div style={{ ...estiloTexto(e), maxWidth: width * 0.86 }}>
-      {palavras?.length
-        ? palavras.map((p, i) => {
+      {linhas.map((linha, l) => (
+        <div key={l}>
+          {linha.map((p, i) => {
             // Tempos das palavras são relativos ao início da legenda.
-            const ativa = t >= p.inicio && t < p.fim;
+            const ativa = p.inicio != null && t >= p.inicio && t < p.fim;
             return (
-              <span key={i} style={{ color: ativa && e.corDestaque ? e.corDestaque : undefined }}>
-                {p.texto}{i < palavras.length - 1 ? ' ' : ''}
-              </span>
+              <React.Fragment key={i}>
+                <span style={estiloDestaque(e, ativa)}>{p.texto}</span>
+                {i < linha.length - 1 ? ' ' : ''}
+              </React.Fragment>
             );
-          })
-        : item.texto}
+          })}
+        </div>
+      ))}
     </div>
   );
 }
@@ -506,7 +542,7 @@ function Item({ item, fps, url, volumeTrilha, proxies, atraso = 0, ajustes = [] 
       const entrada = fi > 0 ? Math.min(1, f / fi) : 1;
       const saida = fo > 0 ? Math.min(1, (durFrames - f) / fo) : 1;
       const abaixar = item.abaixar != null ? ganhoAbaixado(vozes, item.inicio + f / fps, item.abaixar) : 1;
-      return Math.max(0, (item.volume ?? 1) * volumeTrilha * entrada * saida * abaixar);
+      return Math.max(0, parametro(item, 'volume', f / fps, item.volume ?? 1) * volumeTrilha * entrada * saida * abaixar);
     };
     return <Audio src={url(item.arquivo)} trimBefore={trim} volume={volume} playbackRate={velocidade} />;
   }
@@ -523,9 +559,9 @@ function Item({ item, fps, url, volumeTrilha, proxies, atraso = 0, ajustes = [] 
     return (
       <Caixa item={item} durFrames={durFrames} atraso={atraso} ajustes={ajustes}>
         {luts.length ? (
-          <VideoComLut luts={luts} src={proxies?.[item.arquivo] ?? url(item.arquivo)} trimBefore={trim} playbackRate={velocidade} volume={(item.volume ?? 0) * volumeTrilha} muted={!(item.volume ?? 0) || !volumeTrilha} style={estilo} />
+          <VideoComLut luts={luts} src={proxies?.[item.arquivo] ?? url(item.arquivo)} trimBefore={trim} playbackRate={velocidade} volume={(f: number) => parametro(item, 'volume', f / fps, item.volume ?? 0) * volumeTrilha} muted={!(item.volume ?? 0) && !item.keyframes?.volume?.length || !volumeTrilha} style={estilo} />
         ) : (
-          <OffthreadVideo src={proxies?.[item.arquivo] ?? url(item.arquivo)} trimBefore={trim} playbackRate={velocidade} volume={(item.volume ?? 0) * volumeTrilha} muted={!(item.volume ?? 0) || !volumeTrilha} style={estilo} />
+          <OffthreadVideo src={proxies?.[item.arquivo] ?? url(item.arquivo)} trimBefore={trim} playbackRate={velocidade} volume={(f: number) => parametro(item, 'volume', f / fps, item.volume ?? 0) * volumeTrilha} muted={!(item.volume ?? 0) && !item.keyframes?.volume?.length || !volumeTrilha} style={estilo} />
         )}
       </Caixa>
     );
@@ -567,11 +603,33 @@ function Item({ item, fps, url, volumeTrilha, proxies, atraso = 0, ajustes = [] 
     if (!Bloco) return null;
     return (
       <Caixa item={item} durFrames={durFrames} ajustes={ajustes}>
-        <Bloco {...(item.props ?? {})} duracaoFrames={durFrames} />
+        {/* props novas remontam e tentam de novo; código novo já remonta o player */}
+        <ProtecaoBloco key={JSON.stringify(item.props ?? {})} nome={item.componente}>
+          <Bloco {...(item.props ?? {})} duracaoFrames={durFrames} />
+        </ProtecaoBloco>
       </Caixa>
     );
   }
   return null;
+}
+
+// Bloco escrito pela IA que dá erro: na prévia, vira um aviso no lugar dele em vez de derrubar o player inteiro.
+// No render o erro segue adiante, para o vídeo não sair sem o bloco sem ninguém perceber.
+class ProtecaoBloco extends React.Component<{ nome: string; children: React.ReactNode }, { erro: string | null }> {
+  state = { erro: null as string | null };
+  static getDerivedStateFromError(e: any) {
+    if (getRemotionEnvironment().isRendering) throw e;
+    return { erro: String(e?.message ?? e).split('\n')[0] };
+  }
+  render() {
+    if (!this.state.erro) return this.props.children;
+    return (
+      <div style={{ position: 'absolute', left: 16, top: 16, maxWidth: '80%', padding: '10px 14px', borderRadius: 8, background: 'rgba(160,20,20,0.85)', color: '#fff', font: '600 26px/1.3 sans-serif' }}>
+        Bloco "{this.props.nome}" com erro: {this.state.erro}
+        <div style={{ fontWeight: 400, fontSize: 22, opacity: 0.85 }}>Peça ao Claude para corrigir ou remova o bloco.</div>
+      </div>
+    );
+  }
 }
 
 type PropsTrilha = { trilha: any; fps: number; url: (a: string) => string; proxies?: Record<string, string | null>; ajustes?: any[] };
@@ -618,7 +676,9 @@ const ItensDaTrilha = React.memo(({ trilha, fps, url, proxies, itens, plano, aju
             key={item.id}
             from={de}
             durationInFrames={Math.max(1, ate - de)}
-            premountFor={item.tipo === 'video' ? fps : undefined}
+            // Áudio também: sem pré-montar, o clipe colado depois de um corte pegava a tag <audio> que o anterior
+            // acabou de esvaziar e carregava o arquivo já tocando; atrasado, o player voltava o tempo e o som repetia.
+            premountFor={item.tipo === 'video' || item.tipo === 'audio' ? fps : undefined}
             name={item.texto ?? item.arquivo ?? item.componente ?? item.tipo}
             style={item.mesclagem ? { mixBlendMode: item.mesclagem } : undefined}
           >

@@ -336,7 +336,36 @@ function renderAbasTimeline(lista) {
   };
   acao('+ Nova', 'Nova timeline em branco, com os mesmos materiais do projeto', () => criarTimelineNoProjeto(api.novaTimeline));
   acao('Duplicar', 'Nova timeline com uma cópia desta montagem. Os materiais não são copiados.', () => criarTimelineNoProjeto(api.duplicarTimeline));
+  acao('Versões', 'Volta a timeline a como estava antes de um pedido ao Claude ou de um render (guarda as últimas 20)', abrirVersoes);
   if (irmas.length > 1) acao('Excluir', 'Exclui esta timeline e os renders dela. Os materiais continuam no projeto.', excluirTimelineAtual);
+}
+
+// Versões gravadas em disco antes de cada pedido ao Claude e de cada render (versoes-nucleo.mjs).
+async function abrirVersoes(ev) {
+  const id = estado.projetoId;
+  const r = ev.currentTarget.getBoundingClientRect();
+  await TL.salvarAgora();
+  let lista;
+  try {
+    lista = await api.versoesTimeline(id);
+  } catch (e) {
+    return addMsg('erro', 'Não consegui ler as versões: ' + e.message.split('\n')[0]);
+  }
+  const quando = (ms) => new Date(ms).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  TL.abrirMenu(r.left, r.bottom + 4, lista.length
+    ? lista.map((v) => ({ rotulo: `${quando(v.quando)} · ${v.motivo || 'versão'}`, acao: () => restaurarVersao(id, v) }))
+    : [{ rotulo: 'Nenhuma versão ainda: elas são guardadas antes de cada pedido ao Claude e de cada render.', desativado: true }]);
+}
+
+async function restaurarVersao(id, v) {
+  if (estado.trabalhando.has(id)) return addMsg('erro', 'Espere o Claude terminar antes de restaurar uma versão.');
+  try {
+    await api.restaurarVersao({ id, nome: v.nome });
+    await TL.recarregar();
+    addMsg('info', `Timeline restaurada para ${new Date(v.quando).toLocaleString('pt-BR')}. O estado de antes também virou versão, e Ctrl+Z desfaz.`);
+  } catch (e) {
+    addMsg('erro', 'Não consegui restaurar: ' + e.message.split('\n')[0]);
+  }
 }
 
 async function criarTimelineNoProjeto(acao) {
@@ -1256,6 +1285,8 @@ api.aoAgente(async (e) => {
       break;
     case 'render':
       if (e.etapa && !estado.lote) progresso(e.progresso, `${e.etapa} — ${Math.round((e.progresso ?? 0) * 100)}%`);
+      // Avisos do render (clipping, troca de motor) vão para o chat; o resto do log é só para depurar.
+      if (e.log && /^Aviso|exportando pelo/i.test(e.log)) addMsg('acao', e.log);
       if (e.concluido) {
         if (!estado.lote) progresso(1, 'Render concluído');
         await TL.recarregar();
@@ -1303,6 +1334,41 @@ async function atualizarExportar() {
 }
 
 // Resolve com as escolhas, ou null se cancelou. Na primeira vez vêm as especificações que o usuário usa no CapCut.
+// Verificação antes de exportar (verificar.js): lista clicável; o clique fecha a janela e leva o cursor ao problema.
+function mostrarVerificacao(avisos) {
+  const caixa = $('#exp-qa');
+  caixa.hidden = !avisos.length;
+  if (!avisos.length) return caixa.replaceChildren();
+  const titulo = document.createElement('div');
+  titulo.className = 'exp-qa-titulo';
+  titulo.textContent = `Antes de exportar: ${avisos.length} ${avisos.length === 1 ? 'ponto para conferir' : 'pontos para conferir'}`;
+  const lista = document.createElement('ul');
+  for (const a of avisos.slice(0, 12)) {
+    const li = document.createElement('li');
+    li.className = `qa-${a.tipo}`;
+    li.textContent = `${TL.formatarTempo?.(a.tempo) ?? a.tempo.toFixed(2) + ' s'} · ${a.texto}`;
+    li.title = 'Ir até aqui na timeline';
+    li.onclick = () => {
+      aoFecharExportar?.(null);
+      TL.irPara(a.tempo);
+    };
+    lista.append(li);
+  }
+  if (avisos.length > 12) lista.append(Object.assign(document.createElement('li'), { textContent: `… e mais ${avisos.length - 12}` }));
+  caixa.replaceChildren(titulo, lista);
+}
+
+// Paridade de exportação: com o motor Rápido escolhido, diz o que nesta timeline ele não cobre (e por isso vai
+// para o Filmcraft, mais lento). Os motivos vêm de motivosSemFfmpeg, a mesma regra que o render usa.
+let motivosRapido = [];
+function mostrarAvisoMotor(motivos) {
+  if (motivos) motivosRapido = motivos;
+  const aviso = $('#exp-motor-aviso');
+  const rapido = (estado.config.renderMotor ?? 'rapido') === 'rapido';
+  aviso.hidden = !rapido || !motivosRapido.length || $('#exp-linha-motor').hidden;
+  aviso.textContent = `O Rápido não cobre ${motivosRapido.join(', ')}: este vídeo vai pelo Filmcraft (mais lento). Tire isso da timeline para exportar no Rápido.`;
+}
+
 async function abrirExportar({ lote }) {
   const c = estado.config;
   const primeira = !c.renderCodec;
@@ -1313,8 +1379,9 @@ async function abrirExportar({ lote }) {
   $('#exp-nome').value = p.nome ?? '';
   $('#exp-pasta').value = c.renderPasta ?? '';
   $('#exp-pasta').placeholder = lote ? 'Escolha a pasta' : 'Pasta renders do projeto';
-  $('#exp-codec').value = primeira ? 'hevc' : c.renderCodec;
-  $('#exp-formato').value = primeira ? 'mov' : c.renderFormato;
+  // Primeira vez: H.264 em MP4, o que Instagram, TikTok e WhatsApp aceitam sem converter. Depois vale a última escolha.
+  $('#exp-codec').value = primeira ? 'h264' : c.renderCodec;
+  $('#exp-formato').value = primeira ? 'mp4' : c.renderFormato;
   $('#render-qualidade').value = primeira || c.renderQualidade === 'media' ? 'recomendado' : c.renderQualidade;
   $('#render-sem-audio').checked = !!c.renderSemAudio;
   $('#render-normalizar').checked = !!c.renderNormalizar;
@@ -1327,6 +1394,8 @@ async function abrirExportar({ lote }) {
   video.parentElement.style.aspectRatio = `${p.largura} / ${p.altura}`;
   if (capa) video.src = `${capa.url}#t=${capa.tempo}`;
   atualizarExportar();
+  mostrarVerificacao(lote ? [] : TL.verificar?.() ?? []);
+  mostrarAvisoMotor(lote ? [] : await api.motivosRapido(estado.projetoId).catch(() => []));
   const dlg = $('#dlg-exportar');
   dlg.showModal();
   return new Promise((ok) => {
@@ -1425,6 +1494,7 @@ async function enviarChat(ev) {
   addMsg('usuario', t);
   await TL.salvarAgora();
   api.enviarChat({ id: estado.projetoId, texto: t, contexto: TL.contexto() });
+  TL.restricaoEnviada();
 }
 
 // ---------- transcodificador ----------
@@ -1585,7 +1655,7 @@ function ligarTranscode() {
     renderTranscode();
   };
   $('#btn-tc-pasta').onclick = async () => {
-    const p = await api.pastaSaida();
+    const p = await api.pastaSaida(tc.pasta);
     if (p) tc.pasta = p;
     renderTranscode();
   };
@@ -1923,7 +1993,7 @@ function ligarDecupar() {
     renderDecupar();
   };
   $('#btn-dc-pasta').onclick = async () => {
-    const p = await api.pastaSaida();
+    const p = await api.pastaSaida(dc.pasta);
     if (p) dc.pasta = p;
     renderDecupar();
   };
@@ -2062,6 +2132,21 @@ function ligar() {
     $('#dlg-config').close();
     TL.abrirAtalhos();
   };
+  // Cache: mede ao abrir as Configurações; limpar preserva o projeto aberto.
+  const gb = (b) => (b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : Math.round(b / 1e6) + ' MB');
+  const medirCache = async () => {
+    $('#cfg-cache-info').textContent = 'Cache: medindo…';
+    const { total, outros } = await api.tamanhoCache(TL.estado.projetoId);
+    $('#cfg-cache-info').textContent = `Cache: ${gb(total)} no total, ${gb(outros)} de outros projetos`;
+    $('#cfg-cache-limpar').disabled = outros < 1e6;
+  };
+  new MutationObserver(() => $('#dlg-config').open && medirCache().catch(() => {})).observe($('#dlg-config'), { attributes: true, attributeFilter: ['open'] });
+  $('#cfg-cache-limpar').onclick = async () => {
+    $('#cfg-cache-limpar').disabled = true;
+    const liberado = await api.limparCache(TL.estado.projetoId);
+    await medirCache();
+    $('#cfg-cache-info').textContent += ` (${gb(liberado)} liberados)`;
+  };
   renderEstilosUmaVez();
   ligarTranscode();
   ligarDecupar();
@@ -2161,7 +2246,10 @@ async function renderEstilosUmaVez() {
   estado.catalogo = await api.catalogo();
   estado.config = await api.lerConfig();
   renderEstilos();
-  segmentado($('#seg-motor'), estado.config.renderMotor, async (v) => (estado.config = await api.salvarConfig({ renderMotor: v })));
+  segmentado($('#seg-motor'), estado.config.renderMotor, async (v) => {
+    estado.config = await api.salvarConfig({ renderMotor: v });
+    mostrarAvisoMotor();
+  });
   segmentado($('#seg-modo'), estado.config.renderModo, async (v) => (estado.config = await api.salvarConfig({ renderModo: v })));
   $('#btn-render-todos').onclick = renderTodos;
   ['#exp-codec', '#exp-formato', '#render-qualidade', '#render-resolucao', '#exp-fps'].forEach((c) => ($(c).onchange = atualizarExportar));
@@ -2173,7 +2261,7 @@ async function renderEstilosUmaVez() {
     aoFecharExportar?.(null);
   });
   $('#exp-btn-pasta').onclick = async () => {
-    const pasta = await api.pastaSaida();
+    const pasta = await api.pastaSaida($('#exp-pasta').value);
     if (pasta) $('#exp-pasta').value = pasta;
   };
   iniciar();

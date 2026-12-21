@@ -1076,7 +1076,7 @@ const HTL = (() => {
     const temSel = s.sel.size > 0 && !s.bloqueada;
     menu(e, [
       ['Dividir no cursor', 'S', dividir, !temSel],
-      ['Duplicar', 'Ctrl+D', duplicar, !temSel],
+      ['Duplicar', 'Ctrl+Shift+D', duplicar, !temSel],
       ['Excluir', 'Del', excluir, !temSel],
       ['Ir para o começo do clipe', '', () => item && buscar(porChave(item.dataset.chave).absInicio), !item],
       ['Desfazer', 'Ctrl+Z', desfazer, !s.desfazer.length || s.bloqueada],
@@ -1164,7 +1164,8 @@ const HTL = (() => {
     else if (e.key === 'ArrowLeft' && !ctrl) buscar(HFP.tempo() - (e.shiftKey ? 1 : QUADRO));
     else if (e.key === 'ArrowRight' && !ctrl) buscar(HFP.tempo() + (e.shiftKey ? 1 : QUADRO));
     else if ((tecla === 's' && !ctrl) || (tecla === 'k' && ctrl)) dividir();
-    else if (tecla === 'd' && ctrl) duplicar();
+    // Ctrl+D é a transição padrão na outra timeline: duplicar fica em Ctrl+Shift+D nas duas não brigarem.
+    else if (tecla === 'd' && ctrl && e.shiftKey) duplicar();
     else if (e.key === 'Delete' || e.key === 'Backspace') excluir();
     else if (tecla === 'z' && ctrl && !e.shiftKey) desfazer();
     else if ((tecla === 'y' && ctrl) || (tecla === 'z' && ctrl && e.shiftKey)) refazer();

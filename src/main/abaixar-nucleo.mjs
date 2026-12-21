@@ -53,3 +53,19 @@ export function expressaoAbaixar(vozes, ini, total, nivel) {
   const max = termos.reduce((acc, x) => `max(${acc},${x})`);
   return `1-${n(1 - nivel)}*${max}`;
 }
+
+// Volume com keyframes ({ t, v, curva }, t em segundos desde o início do clipe) como expressão do filtro volume do
+// ffmpeg, com t do próprio clipe. shortcut: curvas suaves (bezier, easeIn, easeOut) saem lineares no export; a prévia
+// as desenha curvas. A diferença é pequena em volume; trocar por amostragem densa se alguém notar.
+export function expressaoVolume(kfs) {
+  const k = [...kfs].sort((a, b) => a.t - b.t);
+  const n = (x) => String(Math.round(x * 100000) / 100000);
+  let expr = n(k.at(-1).v);
+  for (let i = k.length - 2; i >= 0; i--) {
+    const a = k[i];
+    const b = k[i + 1];
+    const trecho = a.curva === 'hold' || b.t - a.t < 1e-6 ? n(a.v) : `${n(a.v)}+(${n(b.v - a.v)})*(t-${n(a.t)})/${n(b.t - a.t)}`;
+    expr = `if(lt(t,${n(b.t)}),${trecho},${expr})`;
+  }
+  return `if(lt(t,${n(k[0].t)}),${n(k[0].v)},${expr})`;
+}

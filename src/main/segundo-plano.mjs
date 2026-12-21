@@ -8,17 +8,38 @@ import { trabalhoPesado } from './proc.mjs';
 const ESPERA = 20_000; // ms depois da última edição
 let timer = null;
 let controle = null;
+let ultimo = null; // { id, onLinha } do último agendamento
+let pausado = null; // o que foi cancelado porque a prévia começou a tocar
 
-export function pararSegundoPlano() {
+function parar() {
   clearTimeout(timer);
   timer = null;
   controle?.abort();
   controle = null;
 }
 
+export function pararSegundoPlano() {
+  parar();
+  pausado = null;
+}
+
 export function agendarSegundoPlano(id, onLinha) {
   pararSegundoPlano();
+  ultimo = { id, onLinha };
   timer = setTimeout(() => rodar(id, onLinha), ESPERA);
+}
+
+// A prévia tocando divide a RX 570 com o trabalho de fundo e engasga: tocar cancela, parar agenda de novo.
+export function previaTocando(tocando) {
+  trabalhoPesado.tocando = tocando;
+  if (tocando) {
+    if (!timer && !controle) return;
+    pausado = ultimo;
+    parar();
+  } else if (pausado) {
+    const { id, onLinha } = pausado;
+    agendarSegundoPlano(id, onLinha);
+  }
 }
 
 async function rodar(id, onLinha) {

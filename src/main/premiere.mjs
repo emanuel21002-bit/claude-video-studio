@@ -564,6 +564,47 @@ export async function prepararSequencia(id, onLinha) {
   return { args: { otio: arq, largura, altura, nome, pastas: [caminhoAssets(id), path.join(destino, 'midia')] }, trocados };
 }
 
+// Volta: a sequência ativa do Premiere (exportada como FCP XML pelo painel) vira uma timeline nova "… (do Premiere)",
+// cópia desta, com os cortes de lá. A timeline de origem e a sequência do Premiere não mudam.
+export async function trazerDoPremiere(id, onLinha) {
+  const { otioDoFcpXml, seguirCortes } = await import('./fcpxml.mjs');
+  const { deOtio, arquivosDeFora } = await import('./otio.mjs');
+  const { lerTimeline, gravarTimeline, importarParaProjeto, novoId } = await import('./timeline.mjs');
+  const { lerProjeto, caminhoTimeline, caminhoAssets, duplicarTimeline, renomearTimeline, excluirTimeline } = await import('./workspace.mjs');
+  const pastaVolta = path.join(caminhoTimeline(id), 'premiere');
+  fs.mkdirSync(pastaVolta, { recursive: true });
+  const arquivo = path.join(pastaVolta, 'volta.xml');
+  onLinha?.('Pedindo ao Premiere o XML da sequência aberta…');
+  const r = await pedir('exportar_sequencia', { arquivo });
+  if (!r.ok) throw new Error(r.erro);
+  const original = lerTimeline(id);
+  const { otio, avisos, trechos } = otioDoFcpXml(fs.readFileSync(arquivo, 'utf8'), original);
+  // Mídia de fora de assets/: os links com a extensão certa da ida voltam ao arquivo original; o resto é importado.
+  const assets = caminhoAssets(id);
+  const mapaArquivos = {};
+  for (const caminho of arquivosDeFora(otio, assets, pastaVolta)) {
+    const deIda = path.resolve(path.dirname(caminho)) === path.resolve(pastaVolta, 'midia');
+    const igual = deIda && fs.readdirSync(assets).find((n) => path.parse(n).name === path.parse(caminho).name);
+    if (igual) mapaArquivos[caminho] = igual;
+    else if (fs.existsSync(caminho)) {
+      const [m] = await importarParaProjeto(id, [caminho], onLinha);
+      if (m) mapaArquivos[caminho] = m.arquivo;
+    }
+  }
+  const { timeline, avisos: avisosOtio } = deOtio(otio, original, lerProjeto(id), { novoId, mapaArquivos, base: pastaVolta });
+  const { removidos } = seguirCortes(timeline, trechos);
+  if (removidos) avisos.push(`${removidos} texto(s) ou legenda(s) caíram num trecho cortado e saíram.`);
+  const nova = duplicarTimeline(id);
+  try {
+    renomearTimeline(nova.id, `${lerProjeto(id).rotulo} (do Premiere)`.slice(0, 80));
+    gravarTimeline(nova.id, timeline);
+  } catch (e) {
+    excluirTimeline(nova.id);
+    throw e;
+  }
+  return { id: nova.id, sequencia: r.resultado, avisos: [...avisos, ...avisosOtio] };
+}
+
 // ---------- instalação do painel ----------
 
 // Copia a extensão para a pasta de extensões CEP do usuário, com a porta e o token. O Premiere carrega extensões sem

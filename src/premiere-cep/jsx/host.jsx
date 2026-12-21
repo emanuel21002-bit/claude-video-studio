@@ -467,6 +467,16 @@ MV.importar_sequencia = function (a) {
   return 'Sequência "' + a.nome + '" (' + a.largura + 'x' + a.altura + ', ' + seq.videoTracks.numTracks + ' trilhas de vídeo, ' + seq.audioTracks.numTracks + ' de áudio).' + (religados ? ' Religuei ' + religados + ' arquivo(s).' : '') + (offline.length ? ' Ficaram offline: ' + offline.join(', ') + '.' : '');
 };
 
+// A sequência ativa como FCP XML, para o MovAi ler de volta (só lê: não mexe na sequência).
+MV.exportar_sequencia = function (a) {
+  var seq = mv_seq();
+  var f = new File(a.arquivo);
+  if (f.exists) f.remove();
+  seq.exportAsFinalCutProXML(f.fsName, 1);
+  if (!new File(a.arquivo).exists) throw new Error('O Premiere não exportou o XML da sequência.');
+  return String(seq.name);
+};
+
 function movai_executar(pedido) {
   try {
     var p = eval('(' + pedido + ')');

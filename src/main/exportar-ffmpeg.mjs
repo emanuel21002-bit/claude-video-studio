@@ -93,7 +93,8 @@ export function motivosSemFfmpeg(t) {
       if (i.tipo === 'ajuste') for (const motivo of motivosDoAjuste(t, tr, i)) m.add(motivo);
       if (i.tipo === 'aninhada') m.add('sequência aninhada com movimento ou efeito');
       if (ehAudio(tr) || !MIDIA.has(i.tipo)) continue;
-      if (Object.keys(i.keyframes ?? {}).length) m.add('keyframes em clipe');
+      // Volume com keyframes o motor rápido mixa (expressaoVolume); os outros keyframes não.
+      if (Object.keys(i.keyframes ?? {}).some((k) => k !== 'volume' && i.keyframes[k]?.length)) m.add('keyframes em clipe');
       if (i.entrada?.tipo || i.saida?.tipo) m.add('animação de entrada/saída em clipe');
       if (!MESCLAGENS.has(i.mesclagem)) m.add(`mesclagem "${i.mesclagem}"`);
       const capa = (i.ajuste ?? (i.tipo === 'video' ? 'cover' : 'contain')) === 'cover' && !i.largura;
@@ -488,7 +489,7 @@ export function planoFfmpeg(t, { infos = {}, assets, camada = null, camadaFundo 
       v /= 0.5;
     }
     if (Math.abs(v - 1) > 1e-6) f.push(`atempo=${num(v)}`);
-    f.push(`atrim=duration=${num(total)}`, `volume=${num(vol)}`);
+    f.push(`atrim=duration=${num(total)}`, i.keyframes?.volume?.length ? `volume='${expressaoVolume(i.keyframes.volume)}':eval=frame` : `volume=${num(vol)}`);
     // Música sob a voz: desce para "abaixar" enquanto houver voz (ver abaixar-nucleo.mjs).
     const abaixar = i.abaixar != null ? expressaoAbaixar(vozes, ini, total, i.abaixar) : null;
     if (abaixar) f.push(`volume='${abaixar}':eval=frame`);

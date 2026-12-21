@@ -591,7 +591,7 @@ export function deOtio(otio, original, projeto, { novoId, mapaArquivos, base: pa
       porTrilha.set(tr, lista);
       if (audio) {
         if (tro.metadata?.filmcraft?.muted) tr.muda = true;
-        else delete tr.muda;
+        else if (tro.metadata?.filmcraft) delete tr.muda;
       } else if (tro.enabled === false) tr.oculta = true;
       else delete tr.oculta;
     }
@@ -649,7 +649,10 @@ export function deOtio(otio, original, projeto, { novoId, mapaArquivos, base: pa
       else delete item.velocidade;
       if (velEfeito < 0) avisos.push(`${item.arquivo}: velocidade invertida não existe no app e toca para a frente.`);
 
-      if (item.tipo === 'audio') {
+      // Sem metadados do Filmcraft (volta do Premiere): só os cortes mudam; volume, movimento e efeitos ficam os do app.
+      if (!c.metadata?.filmcraft) {
+        if (item.tipo === 'audio') item.volume ??= 1;
+      } else if (item.tipo === 'audio') {
         item.volume = meta.gain_db != null ? redondo(Math.min(1, 10 ** (meta.gain_db / 20)), 3) : item.volume ?? 1;
         const crus = (meta.effects ?? []).filter((e) => !['volume', 'channel_volume', 'panner'].includes(e.effect));
         if (crus.length) (item.filmcraft ??= {}).efeitos = crus;
@@ -755,6 +758,6 @@ export function deOtio(otio, original, projeto, { novoId, mapaArquivos, base: pa
     for (const i of tr.itens) if (i.tipo === 'video' && volumes.has(i.id)) i.volume = volumes.get(i.id);
   }
   const removidos = [...antigos.values()].filter((i) => i.arquivo && !t.trilhas.some((tr) => tr.itens.some((x) => x.id === i.id)));
-  if (removidos.length) avisos.push(`${removidos.length} clipe(s) apagado(s) no Filmcraft saíram da timeline.`);
+  if (removidos.length) avisos.push(`${removidos.length} clipe(s) apagado(s) lá saíram da timeline.`);
   return { timeline: t, avisos };
 }
