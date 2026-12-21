@@ -10,6 +10,9 @@ import { infoVideo, duracaoGuardada, TONEMAP, TONEMAP_GPU, ENCODERS_GPU, encoder
 import { ajustarAoArquivo, ajustarAGrade } from './limites-fonte.mjs';
 import { FORMATOS } from './presets.mjs';
 import { garantirFontes } from './fontes.mjs';
+import { achatarAninhadas, ehAninhada, aplicarSolo } from './aninhada-nucleo.mjs';
+import { guardarVersao, listarVersoes, lerVersao } from './versoes-nucleo.mjs';
+import { juntar, trechosDaTimeline, cobre, somaTrechos, argsParciais, calcularPicos } from './proxy-parcial-nucleo.mjs';
 
 const aqui = path.dirname(fileURLToPath(import.meta.url));
 const MODELO = ['index.ts', 'Root.tsx', 'TimelineVideo.tsx', 'lut.tsx', 'blocos.tsx', 'previa.tsx'];
@@ -17,7 +20,8 @@ const MODELO = ['index.ts', 'Root.tsx', 'TimelineVideo.tsx', 'lut.tsx', 'blocos.
 // Como no Filmcraft e no CapCut, só há faixas de vídeo (V1, V2…, a de cima cobre a de baixo) e de áudio (A1, A2…).
 // Qualquer item visual cabe em qualquer faixa de vídeo.
 // ajuste: camada de ajuste (sem arquivo); os efeitos dela valem para tudo o que está nas faixas de vídeo abaixo.
-const VISUAIS = ['video', 'imagem', 'texto', 'bloco', 'legenda', 'ajuste'];
+// aninhada: sequência aninhada (ver aninhada-nucleo.mjs), com as próprias faixas dentro.
+const VISUAIS = ['video', 'imagem', 'texto', 'bloco', 'legenda', 'ajuste', 'aninhada'];
 const TIPOS_POR_TRILHA = { video: VISUAIS, audio: ['audio'] };
 // Tipos antigos de faixa, convertidos ao ler a timeline.
 const TIPOS_ANTIGOS = { sobreposicao: 'video', legenda: 'video' };
@@ -60,6 +64,16 @@ function separarSobrepostos(t) {
 // Devolve true se mudou algo.
 export function migrarTimeline(t) {
   let mudou = false;
+  // Faixa sem id ou com id repetido (o Claude às vezes repete, como "trilha"): a prévia e o arrastar entre faixas
+  // achavam a faixa pelo id e confundiam as duas. Cada uma ganha um id próprio.
+  const ids = new Set();
+  for (const tr of t?.trilhas ?? []) {
+    if (!tr.id || ids.has(tr.id)) {
+      tr.id = novoId('t');
+      mudou = true;
+    }
+    ids.add(tr.id);
+  }
   for (const tr of t?.trilhas ?? []) {
     if (TIPOS_ANTIGOS[tr.tipo]) {
       tr.tipo = TIPOS_ANTIGOS[tr.tipo];
@@ -87,7 +101,9 @@ export const semDesativados = (t) =>
   t?.trilhas?.some((tr) => tr.itens?.some((i) => i.desativado))
     ? { ...t, trilhas: t.trilhas.map((tr) => ({ ...tr, itens: tr.itens.filter((i) => !i.desativado) })) }
     : t;
-export const lerTimelineDoRender = (id) => semDesativados(lerTimeline(id));
+// Para o render: sem os itens desativados e com as aninhadas que só agrupam já desmontadas (as que têm movimento ou
+// efeito próprio ficam; o Remotion desenha).
+export const lerTimelineDoRender = (id) => aplicarSolo(achatarAninhadas(semDesativados(lerTimeline(id))));
 
 export function lerTimeline(id) {
   const t = JSON.parse(fs.readFileSync(arquivoTimeline(id), 'utf8'));
@@ -140,6 +156,10 @@ export function validarTimeline(id, t) {
       const lut = i.efeitos?.cor?.lut;
       if (lut && !fs.existsSync(path.join(assets, lut))) erros.push(`${nome}: LUT "${lut}" não está em assets/.`);
       if (i.mesclagem && !MESCLAGENS.includes(i.mesclagem)) erros.push(`${nome}: mesclagem "${i.mesclagem}" não existe (use ${MESCLAGENS.join(', ')}).`);
+      if (ehAninhada(i)) {
+        if (!Array.isArray(i.trilhas)) erros.push(`${nome}: sequência aninhada precisa de "trilhas" (lista).`);
+        else for (const e of validarTimeline(id, { ...t, trilhas: i.trilhas })) erros.push(`${nome} › ${e}`);
+      }
       for (const [param, kfs] of Object.entries(i.keyframes ?? {})) {
         if (!Array.isArray(kfs) || kfs.some((k) => !(k.t >= 0) || typeof k.v !== 'number')) erros.push(`${nome}: keyframes de "${param}" precisam de t >= 0 e v numérico.`);
         else if (kfs.some((k) => k.curva && !CURVAS.includes(k.curva))) erros.push(`${nome}: curva de "${param}" não existe (use ${CURVAS.join(', ')}).`);
@@ -160,12 +180,47 @@ export function validarTimeline(id, t) {
   return erros;
 }
 
+// Grava só o que mudou (devolve false quando o arquivo já estava igual) e por um arquivo temporário: um app fechado no
+// meio da gravação não deixa timeline.json pela metade. Sem regravar, a data do arquivo fica e o "nada mudou desde o
+// último render" e o pré-render em segundo plano continuam valendo.
+// Versões em disco (ver versoes-nucleo.mjs). Falhar ao guardar nunca impede o pedido ou o render.
+export function guardarVersaoTimeline(id, motivo) {
+  try {
+    return guardarVersao(caminhoTimeline(id), motivo);
+  } catch {
+    return null;
+  }
+}
+export const versoesDaTimeline = (id) => listarVersoes(caminhoTimeline(id));
+// Restaurar também vira versão: o estado de agora fica guardado e dá para voltar dele.
+export function restaurarVersaoTimeline(id, nome) {
+  const t = lerVersao(caminhoTimeline(id), nome);
+  guardarVersao(caminhoTimeline(id), 'antes de restaurar uma versão');
+  gravarTimeline(id, t);
+  return true;
+}
+
 export function gravarTimeline(id, t) {
   migrarTimeline(t);
   garantirFontes(id, t);
   const erros = validarTimeline(id, t);
   if (erros.length) throw new Error(erros.join('\n'));
-  fs.writeFileSync(arquivoTimeline(id), JSON.stringify(t, null, 2));
+  const destino = arquivoTimeline(id);
+  const texto = JSON.stringify(t, null, 2);
+  let anterior = null;
+  try {
+    anterior = fs.readFileSync(destino, 'utf8');
+  } catch {}
+  if (anterior === texto) return false;
+  const tmp = `${destino}.${process.pid}.tmp`;
+  try {
+    fs.writeFileSync(tmp, texto);
+    fs.renameSync(tmp, destino);
+  } catch {
+    // Arquivo preso por outro processo (o Claude lendo, o antivírus): grava direto.
+    fs.rmSync(tmp, { force: true });
+    fs.writeFileSync(destino, texto);
+  }
   // O formato pode mudar pela timeline: o projeto acompanha.
   const p = lerProjeto(id);
   if (p.largura !== t.largura || p.altura !== t.altura) {
@@ -173,6 +228,65 @@ export function gravarTimeline(id, t) {
     p.altura = t.altura;
     p.formato = Object.keys(FORMATOS).find((f) => FORMATOS[f].largura === t.largura && FORMATOS[f].altura === t.altura) ?? p.formato;
     gravarProjeto(p);
+  }
+  return true;
+}
+
+// Congelar quadro (o "Adicionar quadro congelado" do Premiere): o quadro do segundo pedido do arquivo vira um PNG em
+// assets/, no espaço SDR da prévia (HDR passa pelo tonemap). O mesmo quadro já tirado é reaproveitado.
+export async function congelarQuadro(id, arquivo, segundo) {
+  const assets = caminhoAssets(id);
+  const origem = path.join(assets, arquivo);
+  if (!fs.existsSync(origem)) throw new Error(`${arquivo} não está em assets/.`);
+  const info = await infoVideo(origem);
+  // Perto do fim do arquivo o ffmpeg não acha quadro: recua um pouco.
+  const t = Math.max(0, Math.min(segundo, (info.duracao || segundo + 1) - 0.05));
+  const base = path.parse(arquivo).name.replace(/[^\w.-]+/g, '-').slice(0, 40);
+  const nome = `congelado-${base}-${Math.round(t * 1000)}.png`;
+  const destino = path.join(assets, nome);
+  if (!fs.existsSync(destino)) {
+    const vf = info.hdr ? `${TONEMAP},format=rgb24` : 'format=rgb24';
+    const r = await rodar(carregar().ffmpegPath, ['-y', '-hide_banner', '-loglevel', 'error', '-ss', String(t), '-i', origem, '-frames:v', '1', '-vf', vf, destino]);
+    if (r.codigo !== 0 || !fs.existsSync(destino)) throw new Error(`Não consegui tirar o quadro de ${arquivo}.\n${r.cauda.slice(-300)}`);
+  }
+  return nome;
+}
+
+// Reverter clipe: cópia invertida (imagem e som) só do trecho que o clipe usa, em assets/. O filtro reverse guarda o
+// trecho inteiro na memória (5 s de 4K60 passam de 3 GB), então vai em pedaços de 1 s, cada um invertido, juntados
+// do último para o primeiro. HDR sai convertido para SDR, como o resto do que o app gera; qualidade alta (CRF 14).
+export async function reverterTrecho(id, arquivo, inicio, duracao) {
+  const assets = caminhoAssets(id);
+  const origem = path.join(assets, arquivo);
+  if (!fs.existsSync(origem)) throw new Error(`${arquivo} não está em assets/.`);
+  const info = await infoVideo(origem);
+  const base = path.parse(arquivo).name.replace(/[^\w.-]+/g, '-').slice(0, 40);
+  const nome = `reverso-${base}-${Math.round(inicio * 1000)}-${Math.round(duracao * 1000)}.mp4`;
+  const destino = path.join(assets, nome);
+  if (fs.existsSync(destino)) return nome;
+  const ff = carregar().ffmpegPath;
+  const tmp = fs.mkdtempSync(path.join(caminhoCache(id), 'reverso-'));
+  try {
+    const PEDACO = 1;
+    const partes = [];
+    for (let a = 0; a < duracao - 0.001; a += PEDACO) {
+      const parte = path.join(tmp, `p${partes.length}.mp4`);
+      const vf = (info.hdr ? TONEMAP + ',' : '') + 'reverse,format=yuv420p';
+      const r = await rodar(ff, [
+        '-y', '-hide_banner', '-loglevel', 'error', '-ss', String(inicio + a), '-t', String(Math.min(PEDACO, duracao - a)), '-i', origem,
+        '-vf', vf, ...(info.temAudio ? ['-af', 'areverse', '-c:a', 'aac', '-b:a', '256k'] : ['-an']),
+        '-c:v', 'libx264', '-preset', 'fast', '-crf', '14', parte,
+      ], { baixa: true });
+      if (r.codigo !== 0 || !fs.existsSync(parte)) throw new Error(`Não consegui inverter ${arquivo}.\n${r.cauda.slice(-300)}`);
+      partes.push(parte);
+    }
+    const lista = path.join(tmp, 'lista.txt');
+    fs.writeFileSync(lista, partes.reverse().map((p) => `file '${p.replace(/\\/g, '/')}'`).join('\n'));
+    const r = await rodar(ff, ['-y', '-hide_banner', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', lista, '-c', 'copy', '-movflags', '+faststart', destino]);
+    if (r.codigo !== 0 || !fs.existsSync(destino)) throw new Error(`Não consegui juntar o reverso de ${arquivo}.\n${r.cauda.slice(-300)}`);
+    return nome;
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
   }
 }
 
@@ -184,6 +298,10 @@ export function timelineInicial(p) {
   for (const m of p.materiais) {
     // Narração no próprio vídeo: só o vídeo falado entra na linha do tempo; o resto o Claude usa como cobertura.
     if (p.narradoPor && m.tipo !== 'audio' && m.arquivo !== p.narradoPor) continue;
+    // O app não põe os vídeos e fotos na V1: o Claude escolhe os trechos nos materiais e monta do zero. Pôr todos os
+    // clipes inteiros fazia uma timeline de 13 min para 1 min de narração, e ele gastava crédito apagando e
+    // reorganizando. Só o vídeo falado (narração no próprio vídeo) entra, porque ele é a narração.
+    if (m.tipo !== 'audio' && m.arquivo !== p.narradoPor) continue;
     if (m.tipo === 'audio') {
       trilhaMusical.push({ id: novoId(), tipo: 'audio', arquivo: m.arquivo, inicio: 0, duracao: m.duracao ?? 10, corteInicio: 0, volume: 0.15 });
     } else {
@@ -346,11 +464,19 @@ export function resumoLegendas({ total, roteiro }) {
 
 // ---------- prévia ao vivo ----------
 
-function maisRecente(pasta) {
-  return fs.readdirSync(pasta, { withFileTypes: true }).reduce((m, d) => {
-    const c = path.join(pasta, d.name);
-    return Math.max(m, d.isDirectory() ? maisRecente(c) : fs.statSync(c).mtimeMs);
-  }, 0);
+// Impressão do código da timeline pelo conteúdo (não pela data: um blocos.tsx copiado de outro vídeo mantém a data
+// antiga e a prévia não perceberia a troca).
+export function impressaoDoSrc(pasta) {
+  const h = crypto.createHash('sha1');
+  const visitar = (dir) => {
+    for (const d of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      const c = path.join(dir, d.name);
+      if (d.isDirectory()) visitar(c);
+      else h.update(path.relative(pasta, c)).update('\0').update(fs.readFileSync(c));
+    }
+  };
+  visitar(pasta);
+  return h.digest('hex').slice(0, 16);
 }
 
 // O player do app (Chromium) não toca ProRes e afins. Esses vídeos ganham uma cópia leve só para a prévia;
@@ -359,17 +485,60 @@ const CODECS_DO_PLAYER = ['h264', 'vp8', 'vp9', 'av1'];
 // Vídeo HDR (HLG/PQ de celular e câmera) também ganha cópia: nela as cores já vão para SDR BT.709, senão a prévia fica lavada.
 // O nome muda (.sdr) para não reaproveitar uma cópia antiga, feita sem o tone mapping.
 // Com transparência (ProRes 4444, selos e overlays) a cópia é VP9 na CPU; sem ela, H.264 na GPU, bem mais rápido.
-const caminhoProxy = (id, arquivo, { hdr = false, alpha = false } = {}) =>
-  path.join(caminhoCache(id), 'proxy', arquivo + (hdr ? '.sdr' : '') + (alpha ? '.webm' : '.mp4'));
-// Cópia que já existe: a de GPU (.mp4) ou, na falta dela, a de CPU (.webm).
-const proxyPronto = (id, v) => {
-  const mp4 = caminhoProxy(id, v.arquivo, { ...v, alpha: false });
-  const webm = caminhoProxy(id, v.arquivo, { ...v, alpha: true });
-  return [v.alpha ? null : mp4, webm].filter(Boolean).find((c) => fs.existsSync(c)) ?? null;
-};
+// .leve: cópia inteira em 540p e ~1,5 Mbit/s. Sem o .leve, as de antes (720p, até 40 Mbit/s): valem até virarem .leve.
+const caminhoProxy = (id, arquivo, { hdr = false, alpha = false } = {}, leve = true) =>
+  path.join(caminhoCache(id), 'proxy', arquivo + (hdr ? '.sdr' : '') + (leve ? '.leve' : '') + (alpha ? '.webm' : '.mp4'));
+const LADO_CURTO_PROXY = 540;
+
+// Cópias parciais (só dos trechos usados): <arquivo>[.sdr].p<chave>.mp4 ao lado de um .json com os trechos cobertos.
+function parciaisDe(id, v) {
+  const pasta = path.join(caminhoCache(id), 'proxy');
+  const prefixo = v.arquivo + (v.hdr ? '.sdr' : '') + '.p';
+  let nomes;
+  try {
+    nomes = fs.readdirSync(pasta);
+  } catch {
+    return [];
+  }
+  const r = [];
+  for (const n of nomes) {
+    if (!n.startsWith(prefixo) || !n.endsWith('.json')) continue;
+    const video = path.join(pasta, n.slice(0, -5));
+    if (!fs.existsSync(video) || (v.alpha && !video.endsWith('.webm'))) continue;
+    try {
+      r.push({ video, trechos: JSON.parse(fs.readFileSync(path.join(pasta, n), 'utf8')).trechos, quando: fs.statSync(video).mtimeMs });
+    } catch {}
+  }
+  return r.sort((a, b) => b.quando - a.quando);
+}
+
+// Trechos que esta timeline usa do vídeo, ou null se não der para ler a timeline.
+function trechosPedidos(id, v) {
+  try {
+    return trechosDaTimeline(JSON.parse(fs.readFileSync(arquivoTimeline(id), 'utf8')), v.arquivo, v.duracao);
+  } catch {
+    return null;
+  }
+}
+
+// A cópia inteira, se houver: a leve, senão a antiga.
+const inteiras = (id, v, leve) => [v.alpha ? null : caminhoProxy(id, v.arquivo, { ...v, alpha: false }, leve), caminhoProxy(id, v.arquivo, { ...v, alpha: true }, leve)].filter(Boolean);
+const proxyInteiro = (id, v) => [...inteiras(id, v, true), ...inteiras(id, v, false)].find((c) => fs.existsSync(c)) ?? null;
+const inteiraLeve = (id, v) => inteiras(id, v, true).find((c) => fs.existsSync(c)) ?? null;
+
+// Cópia para mostrar na prévia: a inteira ou a parcial mais nova, mesmo que ainda não cubra um corte novo
+// (enquanto a nova é feita, o trecho de fora mostra o último quadro em vez de "Preparando prévia…").
+const proxyPronto = (id, v) => proxyInteiro(id, v) ?? parciaisDe(id, v)[0]?.video ?? null;
+
+// Cópia que já cobre tudo o que a timeline usa deste vídeo.
+function proxyQueCobre(id, v, pedidos = trechosPedidos(id, v)) {
+  const inteiro = proxyInteiro(id, v);
+  if (inteiro) return inteiro;
+  return parciaisDe(id, v).find((p) => cobre(p.trechos, pedidos ?? []))?.video ?? null;
+}
 const TEM_ALPHA = /yuva|gbra|^(rgba|bgra|argb|abgr|yad|ayuv)/;
 
-// Acima disso o player até toca, mas decodificar 4K na prévia pesa muito mais que a cópia de 720p.
+// Acima de Full HD o player até toca, mas decodificar 4K na prévia pesa muito mais que a cópia leve.
 const LADO_MAXIMO_NA_PREVIA = 1920;
 
 // O que a prévia precisa da cópia leve deste vídeo, ou null se toca direto.
@@ -378,7 +547,10 @@ async function copiaNecessaria(id, arquivo) {
   const i = await infoVideo(path.join(caminhoAssets(id), arquivo));
   const grande = Math.max(i.largura ?? 0, i.altura ?? 0) > LADO_MAXIMO_NA_PREVIA;
   if (!i.hdr && CODECS_DO_PLAYER.includes(i.codec) && !grande) return null;
-  return { arquivo, hdr: i.hdr, alpha: TEM_ALPHA.test(i.pixFmt ?? ''), grande: grande && !i.hdr && CODECS_DO_PLAYER.includes(i.codec) };
+  return {
+    arquivo, fps: i.fps, duracao: i.duracao, largura: i.largura, altura: i.altura, temAudio: i.temAudio,
+    hdr: i.hdr, alpha: TEM_ALPHA.test(i.pixFmt ?? ''), grande: grande && !i.hdr && CODECS_DO_PLAYER.includes(i.codec),
+  };
 }
 
 async function videosSemSuporte(id) {
@@ -386,42 +558,92 @@ async function videosSemSuporte(id) {
   return (await Promise.all(videos.map((m) => copiaNecessaria(id, m.arquivo)))).filter(Boolean);
 }
 
-async function gerarProxy(id, v) {
-  const existente = proxyPronto(id, v);
+// A cópia é só para a prévia: taxa fixa e baixa. Com a qualidade do render (cqp 19) ela saía com 30-40 Mbit/s em 720p,
+// quase o peso do original 4K, e pesava para tocar e folhear.
+const ENCODER_LEVE = {
+// 540p a 1,5 Mbit/s: no painel da prévia (~500 px) fica igual à de 720p a 3 Mbit/s, com 40% menos peso.
+  nvenc: ['-c:v', 'h264_nvenc', '-preset', 'p3', '-rc', 'vbr', '-b:v', '1500k', '-maxrate', '2500k', '-bufsize', '3M', '-profile:v', 'high'],
+  amf: ['-c:v', 'h264_amf', '-usage', 'transcoding', '-quality', 'speed', '-rc', 'vbr_peak', '-b:v', '1500k', '-maxrate', '2500k', '-profile:v', 'high'],
+};
+
+// inteira: cópia do arquivo todo (a fila de fundo, para todos os vídeos do projeto). Sem ela: a cópia parcial, só dos
+// trechos que a timeline usa, que fica pronta em segundos para a prévia não esperar.
+async function gerarProxy(id, v, { inteira = false } = {}) {
+  const pedidos = trechosPedidos(id, v);
+  const existente = inteira ? inteiraLeve(id, v) : proxyQueCobre(id, v, pedidos);
   if (existente) return existente;
-  const saida = caminhoProxy(id, v.arquivo, v);
-  fs.mkdirSync(path.dirname(saida), { recursive: true });
-  const entrada = path.join(caminhoAssets(id), v.arquivo);
+  // Parcial: o que esta timeline pede mais o que as cópias parciais anteriores cobriam (a cobertura só cresce,
+  // e outra timeline do projeto que usa o mesmo vídeo continua coberta). Usando mais da metade, vai inteira.
+  const antigas = parciaisDe(id, v);
+  let trechos = !inteira && pedidos?.length && v.duracao > 0 && v.largura && v.altura ? juntar([...pedidos, ...antigas.flatMap((p) => p.trechos)], v.duracao) : null;
+  if (trechos && somaTrechos(trechos) > v.duracao * 0.5) trechos = null;
+  const chave = trechos ? '.p' + crypto.createHash('sha1').update(JSON.stringify(trechos)).digest('hex').slice(0, 8) : '.leve';
+  const destino = (alpha) => path.join(caminhoCache(id), 'proxy', v.arquivo + (v.hdr ? '.sdr' : '') + chave + (alpha ? '.webm' : '.mp4'));
+  fs.mkdirSync(path.join(caminhoCache(id), 'proxy'), { recursive: true });
+  // Cópia antiga pesada (720p, até 40 Mbit/s): encolher a partir dela é ~3x mais rápido que voltar ao 4K HDR,
+  // e as cores já estão em SDR.
+  const antiga = trechos ? null : inteiras(id, v, false).find((c) => fs.existsSync(c));
+  const fonte = antiga ? { ...v, hdr: false, fps: 0 } : v;
+  const entrada = antiga ?? path.join(caminhoAssets(id), v.arquivo);
   const ff = carregar().ffmpegPath;
-  const reduzir = "scale='min(720,iw)':-2";
-  const parcial = saida + (v.alpha ? '.tmp.webm' : '.tmp.mp4');
+  // No máximo 30 fps (o iPhone grava 60) e o lado curto em 540.
+  // Na parcial o tamanho vai fixo: o quadro preto do começo precisa ter o mesmo.
+  const L = v.largura || 720;
+  const A = v.altura || 1280;
+  const fator = Math.min(1, LADO_CURTO_PROXY / Math.min(L, A));
+  const largura = Math.round((L * fator) / 2) * 2;
+  const altura = Math.round((A * fator) / 2) * 2;
+  const reduzir = trechos
+    ? `scale=${largura}:${altura}`
+    : `fps='min(30,source_fps)',scale='if(gt(iw,ih),-2,min(${LADO_CURTO_PROXY},iw))':'if(gt(iw,ih),min(${LADO_CURTO_PROXY},ih),-2)'`;
+  // Acima de 40 fps, pular os quadros que não servem de referência corta ~30% da decodificação (o gargalo do 4K HEVC).
+  const pular = fonte.fps > 40 ? ['-skip_frame', 'noref'] : [];
+  // global: antes de tudo; porEntrada: antes de cada -i; filtro: redução e cor.
+  const montar = ({ global = [], porEntrada = [], filtro, pixFmt, codec, saida }) => [
+    '-y', '-hide_banner', ...global,
+    ...(trechos
+      ? argsParciais({ entrada, trechos, largura, altura, filtro, pixFmt, temAudio: v.temAudio, porEntrada: [...porEntrada, ...pular] })
+      : [...porEntrada, ...pular, '-i', entrada, '-map', '0:v:0', '-map', '0:a:0?', '-vf', filtro]),
+    ...codec, saida,
+  ];
+  const tmpMp4 = destino(false) + '.tmp.mp4';
+  const tmpWebm = destino(true) + '.tmp.webm';
   const tentativas = [];
-  const encoder = v.alpha ? null : ENCODERS_GPU[await encoderGpu()];
+  const idEncoder = v.alpha ? null : await encoderGpu();
+  const encoder = ENCODERS_GPU[idEncoder];
   if (encoder) {
-    const gpu = (pre, filtro) => [
-      '-y', '-hide_banner', ...pre, '-i', entrada, '-map', '0:v:0', '-map', '0:a:0?', '-vf', filtro,
-      ...encoder.args, '-g', '15', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', parcial,
-    ];
+    const codec = [...ENCODER_LEVE[idEncoder], '-g', '15', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '96k', '-movflags', '+faststart'];
+    const gpu = (global, porEntrada, filtro) => montar({ global, porEntrada, filtro, pixFmt: 'yuv420p', codec, saida: tmpMp4 });
     // HDR: tone mapping na GPU (libplacebo/Vulkan); se não rolar, tone mapping na CPU e só a codificação na GPU.
-    if (v.hdr) {
-      tentativas.push(gpu(['-init_hw_device', 'vulkan'], reduzir + ',' + TONEMAP_GPU));
-      tentativas.push(gpu([], reduzir + ',' + TONEMAP));
-    } else tentativas.push(gpu(['-hwaccel', encoder.hwaccel], reduzir + ',format=yuv420p'), gpu([], reduzir + ',format=yuv420p'));
+    if (fonte.hdr) {
+      tentativas.push(gpu(['-init_hw_device', 'vulkan'], [], reduzir + ',' + TONEMAP_GPU));
+      tentativas.push(gpu([], [], reduzir + ',' + TONEMAP));
+    } else tentativas.push(gpu([], ['-hwaccel', encoder.hwaccel], reduzir + ',format=yuv420p'), gpu([], [], reduzir + ',format=yuv420p'));
   }
   // Sem GPU, ou com transparência: VP9 na CPU, que mantém o canal alfa.
-  const webm = caminhoProxy(id, v.arquivo, { ...v, alpha: true }) + '.tmp.webm';
-  tentativas.push([
-    '-y', '-threads', '2', '-filter_threads', '2', '-i', entrada,
-    '-vf', reduzir + (v.hdr ? ',' + TONEMAP : ''), '-c:v', 'libvpx-vp9', '-pix_fmt', v.alpha ? 'yuva420p' : 'yuv420p', '-auto-alt-ref', '0',
-    '-deadline', 'realtime', '-cpu-used', '8', '-crf', '32', '-b:v', '0', '-c:a', 'libopus', webm,
-  ]);
+  const pixVp9 = v.alpha ? 'yuva420p' : 'yuv420p';
+  tentativas.push(montar({
+    global: ['-threads', '2', '-filter_threads', '2'],
+    filtro: reduzir + (fonte.hdr ? ',' + TONEMAP : '') + `,format=${pixVp9}`,
+    pixFmt: pixVp9,
+    codec: ['-c:v', 'libvpx-vp9', '-pix_fmt', pixVp9, '-auto-alt-ref', '0', '-deadline', 'realtime', '-cpu-used', '8', '-crf', '32', '-b:v', '0', '-c:a', 'libopus'],
+    saida: tmpWebm,
+  }));
   let ultimo = '';
   for (const args of tentativas) {
     const r = await rodar(ff, args, { baixa: true });
     const arq = args[args.length - 1];
     if (r.codigo === 0 && fs.existsSync(arq)) {
-      const final = arq === parcial ? saida : caminhoProxy(id, v.arquivo, { ...v, alpha: true });
+      const final = destino(arq === tmpWebm);
       fs.renameSync(arq, final);
+      if (trechos) {
+        fs.writeFileSync(final + '.json', JSON.stringify({ trechos }));
+        // As parciais antigas ficam cobertas pela nova. Se a tela ainda estiver lendo uma, fica para a próxima.
+        for (const p of antigas) for (const c of [p.video, p.video + '.json']) try { fs.rmSync(c, { force: true }); } catch {}
+      } else {
+        // A inteira leve substitui a antiga pesada e as parciais. Se a tela ainda estiver lendo uma, fica para a próxima.
+        for (const c of [...inteiras(id, v, false), ...antigas.flatMap((p) => [p.video, p.video + '.json'])]) try { fs.rmSync(c, { force: true }); } catch {}
+      }
       return final;
     }
     ultimo = r.cauda;
@@ -445,7 +667,9 @@ export async function prepararPrevia(id) {
   const dir = caminhoTimeline(id);
   const saida = path.join(dir, '.previa', 'previa.js');
   const src = path.join(dir, 'src');
-  if (!fs.existsSync(saida) || fs.statSync(saida).mtimeMs < maisRecente(src)) {
+  const marca = path.join(dir, '.previa', 'previa.marca');
+  const versao = impressaoDoSrc(src);
+  if (!fs.existsSync(saida) || !fs.existsSync(marca) || fs.readFileSync(marca, 'utf8') !== versao) {
     const ws = dirs().ws;
     let log = '';
     const r = await rodar(
@@ -461,6 +685,7 @@ export async function prepararPrevia(id) {
       { cwd: ws, onLinha: (l) => (log += l + '\n') },
     );
     if (r.codigo !== 0) throw new Error(log || r.cauda);
+    fs.writeFileSync(marca, versao);
   }
   // null = ainda sem cópia: a prévia mostra um aviso no lugar do vídeo até ela ficar pronta.
   const proxies = {};
@@ -473,17 +698,85 @@ export async function prepararPrevia(id) {
 
 // Cópias leves uma por vez e em segundo plano (prioridade baixa), depois que o material já está na timeline.
 let filaProxy = Promise.resolve();
-export function gerarProxyDe(id, arquivo) {
+export function gerarProxyDe(id, arquivo, opcoes) {
   const tarefa = filaProxy.then(async () => {
     while (trabalhoPesado.renders > 0) await new Promise((ok) => setTimeout(ok, 2000));
     const precisa = await copiaNecessaria(id, arquivo);
-    return precisa ? await gerarProxy(id, precisa) : null;
+    return precisa ? await gerarProxy(id, precisa, opcoes) : null;
   });
   filaProxy = tarefa.catch(() => null);
   return tarefa;
 }
 
+// Depois de gravar a timeline: o vídeo que ganhou um corte fora da cópia parcial (ou entrou agora) ganha cópia nova.
+// aoPronto(arquivo, caminho) avisa a tela, que troca a cópia sem esperar reabrir a timeline.
+export async function atualizarProxies(id, aoPronto) {
+  for (const v of await videosSemSuporte(id)) {
+    const pedidos = trechosPedidos(id, v);
+    const chave = id + '|' + v.arquivo;
+    if (naFila.has(chave) || !pedidos?.length || proxyQueCobre(id, v, pedidos)) continue;
+    naFila.add(chave);
+    gerarProxyDe(id, v.arquivo)
+      .then((c) => c && aoPronto(v.arquivo, c), () => {})
+      .finally(() => naFila.delete(chave));
+  }
+}
+// Gravar várias vezes seguidas não enfileira o mesmo vídeo de novo.
+const naFila = new Set();
+
+// Fila de fundo: cópia inteira e leve de todo vídeo do projeto que precisa dela (HDR, codec que o player não toca,
+// acima de Full HD), primeiro os desta timeline. Um por vez: as parciais que a tela pede entram entre um e outro,
+// então a prévia nunca espera mais que uma cópia. continuar() false (outra timeline aberta) para a fila.
+let projetoNaFila = null;
+export async function proxiesDoProjeto(id, aoPronto, continuar) {
+  const projeto = id.split('/')[0];
+  if (projetoNaFila === projeto) return;
+  projetoNaFila = projeto;
+  try {
+    const vs = await videosSemSuporte(id);
+    const usados = vs.filter((v) => trechosPedidos(id, v)?.length);
+    for (const v of [...usados, ...vs.filter((x) => !usados.includes(x))]) {
+      // shortcut: só espera entre um arquivo e outro; um encode já começado segue até o fim (suspender o ffmpeg no Windows exigiria NtSuspendProcess).
+      while (trabalhoPesado.tocando && continuar()) await new Promise((r) => setTimeout(r, 1000));
+      if (!continuar()) return;
+      if (inteiraLeve(id, v)) {
+        // Sobra de quando a tela ainda lia a antiga ou uma parcial.
+        for (const c of [...inteiras(id, v, false), ...parciaisDe(id, v).flatMap((p) => [p.video, p.video + '.json'])]) try { fs.rmSync(c, { force: true }); } catch {}
+        continue;
+      }
+      const c = await gerarProxyDe(id, v.arquivo, { inteira: true }).catch(() => null);
+      if (c) aoPronto(v.arquivo, c);
+    }
+  } finally {
+    projetoNaFila = null;
+  }
+}
+
 // ---------- mídia da timeline: miniaturas e forma de onda ----------
+
+// Picos do som para a forma de onda da janela de Origem: 200 por segundo (0-255, relativos ao pico do arquivo,
+// para narração baixa também aparecer). Uma vez por arquivo, no cache do projeto.
+export const PICOS_POR_SEGUNDO = 200;
+export async function picosDoAudio(id, arquivo) {
+  const pasta = path.join(caminhoCache(id), 'midia');
+  fs.mkdirSync(pasta, { recursive: true });
+  const saida = path.join(pasta, `${arquivo}.picos`);
+  if (!fs.existsSync(saida)) {
+    const taxa = 8000;
+    const bruto = saida + '.tmp.pcm';
+    const r = await rodar(carregar().ffmpegPath, ['-y', '-hide_banner', '-loglevel', 'error', '-i', path.join(caminhoAssets(id), arquivo), '-vn', '-ac', '1', '-ar', String(taxa), '-f', 's16le', bruto], { baixa: true });
+    if (r.codigo !== 0 || !fs.existsSync(bruto)) {
+      fs.rmSync(bruto, { force: true });
+      return null;
+    }
+    const pcm = fs.readFileSync(bruto);
+    fs.rmSync(bruto, { force: true });
+    fs.writeFileSync(saida, calcularPicos(pcm, taxa / PICOS_POR_SEGUNDO));
+  }
+  return new Uint8Array(fs.readFileSync(saida));
+}
+
+
 
 const PASSO_MINIATURA = (dur) => Math.max(1, Math.ceil(dur / 150));
 
@@ -533,7 +826,9 @@ export async function midiaDoArquivo(id, arquivo, { extras: comExtras = true } =
   const m = [...p.materiais, ...p.narracoes.map((n) => ({ ...n, tipo: 'audio' }))].find((x) => x.arquivo === arquivo);
   const duracao = m?.duracao ?? 0;
   const ff = carregar().ffmpegPath;
-  const base = { arquivo, duracao, tipo: m?.tipo };
+  // offline: o arquivo sumiu de assets/ (apagado ou movido); a tela marca de vermelho e oferece religar.
+  const base = { arquivo, duracao, tipo: m?.tipo, offline: !fs.existsSync(entrada) };
+  if (base.offline) return base;
 
   if (m?.tipo === 'video' && duracao > 0) {
     const passo = PASSO_MINIATURA(duracao);
@@ -555,7 +850,8 @@ export async function midiaDoArquivo(id, arquivo, { extras: comExtras = true } =
     // A tela pede depois, uma por vez, com gerarProxyDe.
     const pronta = precisa ? proxyPronto(id, precisa) : null;
     const proxy = pronta;
-    base.precisaProxy = !!precisa && !pronta;
+    // Uma parcial que não cobre um corte novo aparece já, e a cópia que cobre entra na fila.
+    base.precisaProxy = !!precisa && !proxyQueCobre(id, precisa);
     const extras = comExtras ? await extrasDoVideo(entrada, pasta, arquivo, m, duracao, precisa?.hdr) : {};
     return fs.existsSync(saida) ? { ...base, ...extras, proxy, tira: saida, passo, larguraQuadro, altura, quadros } : { ...base, ...extras, proxy };
   }

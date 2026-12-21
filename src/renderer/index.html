@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self' file:; style-src 'self' 'unsafe-inline'; img-src 'self' file: data: blob:; media-src 'self' file: blob: data:; font-src 'self' file: data: https://fonts.gstatic.com; connect-src 'self' file: data: blob: https://fonts.gstatic.com"
+      content="default-src 'self'; script-src 'self' file:; style-src 'self' 'unsafe-inline'; img-src 'self' file: data: blob:; media-src 'self' file: blob: data:; font-src 'self' file: data: https://fonts.gstatic.com; connect-src 'self' file: data: blob: https://fonts.gstatic.com; frame-src 'self' http://127.0.0.1:*"
     />
     <title>MovAi</title>
     <link rel="stylesheet" href="styles.css" />
@@ -60,6 +60,11 @@
               <strong>Decupar áudios</strong>
               <span>Corta as pausas e sobrepõe as emendas</span>
             </button>
+            <button id="btn-premiere" class="cartao">
+              <span class="cartao-icone">Pr</span>
+              <strong>Painel no Premiere</strong>
+              <span>Instala o chat do MovAi no Premiere Pro para editar a sequência dele</span>
+            </button>
           </div>
           <div class="inicio-colunas">
             <div class="inicio-col" id="bloco-rascunhos" hidden>
@@ -87,13 +92,12 @@
         <!-- Assistente de criação -->
         <section id="v-wizard" class="vista">
           <ol class="passos">
-            <li data-passo="1">Materiais</li>
-            <li data-passo="2">Narração</li>
+            <li data-passo="1">Materiais e narração</li>
             <li data-passo="3">Estilo</li>
           </ol>
 
           <div class="passo" data-passo="1">
-            <h1>Materiais do vídeo</h1>
+            <h1>Materiais e narração</h1>
             <p class="sub">Vídeos, fotos, logo e trilha. Arraste para cá ou selecione.</p>
             <div id="drop-materiais" class="drop">
               <div class="drop-txt">Solte arquivos ou pastas aqui</div>
@@ -103,9 +107,22 @@
               </div>
             </div>
             <div id="grade-materiais" class="grade-materiais"></div>
+            <div class="bloco bloco-narracao">
+              <span>Narração</span>
+              <p class="sub">Cada narração vira um vídeo, com os mesmos materiais. Uma pasta é uma narração: os áudios dela são um roteiro só, unidos na ordem dos nomes.</p>
+              <div id="drop-narracao" class="drop compacto">
+                <div class="drop-txt">Solte as pastas ou os áudios da narração aqui</div>
+                <div class="linha-botoes">
+                  <button type="button" id="btn-sel-pastas-narracao">Selecionar pastas</button>
+                  <button type="button" id="btn-sel-narracao">Selecionar áudios</button>
+                </div>
+              </div>
+              <div id="narracao-escolhida" class="narracao-escolhida"></div>
+              <label class="check"><input type="checkbox" id="sem-narracao" /> Sem narração separada: o próprio vídeo já é narrado (ou não tem narração)</label>
+            </div>
             <div class="bloco bloco-narrados">
               <span>Vídeos já narrados (opcional)</span>
-              <p class="sub">Vídeos com a fala no próprio áudio, como uma pessoa falando para a câmera. Cada vídeo vira uma timeline, e a narração dispensa a próxima etapa. Os materiais acima servem de cobertura.</p>
+              <p class="sub">Vídeos com a fala no próprio áudio, como uma pessoa falando para a câmera. Cada vídeo vira uma timeline e dispensa a narração acima. Os materiais acima servem de cobertura.</p>
               <div id="drop-narrados" class="drop compacto">
                 <div class="drop-txt">Solte os vídeos ou pastas aqui</div>
                 <div class="linha-botoes">
@@ -126,29 +143,8 @@
             <div class="rodape-passo">
               <button id="btn-so-motion" title="Sem vídeos, fotos nem áudio: o Claude cria tudo em animação">Só motion, sem materiais nem áudio →</button>
               <div class="linha-botoes">
-                <button id="btn-narrado-video" disabled title="O vídeo já tem a fala no próprio áudio (pessoa falando para a câmera): pula a etapa de narração e vai direto para o estilo">Vídeo já narrado (falando para a câmera) →</button>
-                <button class="primario" data-ir="2" id="btn-ir-2" disabled>Próximo →</button>
-              </div>
-            </div>
-          </div>
-
-          <div class="passo" data-passo="2">
-            <h1>Narração</h1>
-            <p class="sub">Cada narração vira um vídeo, com os mesmos materiais. Uma pasta é uma narração: os áudios dela são um roteiro só, unidos na ordem dos nomes.</p>
-            <div id="drop-narracao" class="drop">
-              <div class="drop-txt">Solte as pastas ou os áudios aqui</div>
-              <div class="linha-botoes">
-                <button id="btn-sel-pastas-narracao">Selecionar pastas</button>
-                <button id="btn-sel-narracao">Selecionar áudios</button>
-              </div>
-            </div>
-            <div id="narracao-escolhida" class="narracao-escolhida"></div>
-            <label class="check"><input type="checkbox" id="sem-narracao" /> Pular a narração: o próprio vídeo já é narrado (ou não tem narração)</label>
-            <div class="rodape-passo">
-              <button data-ir="1">← Voltar</button>
-              <div class="linha-botoes">
-                <button id="btn-pular-narracao" title="Segue sem narração separada, por exemplo quando o vídeo já vem narrado">Pular narração →</button>
-                <button class="primario" data-ir="3" id="btn-ir-3" disabled>Próximo →</button>
+                <button id="btn-narrado-video" disabled title="O vídeo já tem a fala no próprio áudio (pessoa falando para a câmera): segue sem narração separada, direto para o estilo">Vídeo já narrado (falando para a câmera) →</button>
+                <button class="primario" data-ir="3" id="btn-ir-2" disabled>Próximo →</button>
               </div>
             </div>
           </div>
@@ -206,7 +202,7 @@
             </label>
             <label class="check"><input type="checkbox" id="salvar-estilo" /> Depois de montar, o Claude salva este estilo como preset para os próximos vídeos</label>
             <div class="rodape-passo">
-              <button data-ir="2">← Voltar</button>
+              <button data-ir="1">← Voltar</button>
               <button class="primario" id="btn-criar">Criar vídeo com o Claude</button>
             </div>
           </div>
@@ -464,7 +460,7 @@
                   <button data-v="previa">Prévia ao vivo</button>
                   <button data-v="render">Último render</button>
                 </div>
-                <select id="sel-workspace" class="sel-workspace" title="Workspace: onde fica cada painel e o tamanho dele. Salve os seus para trocar rápido."></select>
+                                <select id="sel-workspace" class="sel-workspace" title="Workspace: onde fica cada painel e o tamanho dele. Salve os seus para trocar rápido."></select>
                 <button id="btn-renomear-projeto" title="Mudar o nome do projeto (ou clique duas vezes no título)">Renomear</button>
                 <button id="btn-abrir-pasta">Abrir pasta</button>
               </div>
@@ -501,7 +497,11 @@
                 <button type="button" data-msg="Salve o estilo deste vídeo como um preset reutilizável. Sugira um nome curto.">Salvar estilo</button>
                 <button type="button" data-msg="Confira o vídeo inteiro com ver_quadros (início, meio e fim), corrija o que estiver errado e renderize de novo.">Revisar vídeo</button>
                 <button type="button" data-msg="Deixe o ritmo mais rápido: cortes mais curtos e legendas mais dinâmicas. Renderize de novo.">Mais dinâmico</button>
+                <button type="button" title="O Claude monta uma faixa nova de b-roll acompanhando a narração; o resto da timeline não muda (Ctrl+Z desfaz tudo)" data-msg="Sugira b-roll para a narração: crie uma faixa de vídeo NOVA, acima de todas as faixas de vídeo que já existem, e ponha nela, para cada frase da narração, o trecho de material que melhor ilustra o que está sendo dito (roda, pintura, interior, detalhe, antes e depois…), com cortes no ritmo da fala. Não mexa na narração, nos áudios, nas legendas nem nas outras faixas. Não renderize.">Sugerir b-roll</button>
+                <button type="button" title="O Claude corrige ortografia, pontuação e clareza dos textos, sem mexer em tempo, estilo ou posição" data-msg="Revise a ortografia, a pontuação e a clareza de todas as legendas e textos da timeline. Corrija só o texto (sem mudar tempos, estilo, posição nem os tempos das palavras) e me diga em uma lista curta o que mudou. Não renderize.">Revisar legendas</button>
+                <button type="button" title="Três timelines novas, cada uma com um começo diferente; esta não muda" data-msg="Crie 3 variações do gancho (os primeiros 3 a 5 segundos) desta timeline: para cada uma use duplicar_timeline com um nome que diga o tipo de gancho (ex.: &quot;Gancho 1 - pergunta&quot;, &quot;Gancho 2 - resultado primeiro&quot;, &quot;Gancho 3 - polêmica&quot;) e, na cópia, mude só o começo: ordem dos clipes, frase de abertura e texto do gancho, usando trechos da própria narração e do material. Não mexa nesta timeline. Não renderize. No fim, me diga em uma linha o que cada gancho faz.">3 ganchos</button>
               </div>
+              <div id="chat-trecho" class="chat-trecho" hidden><span></span><button type="button" title="Voltar a pedir para a timeline toda">×</button></div>
               <textarea id="entrada-chat" rows="2" placeholder="Peça uma alteração… (Enter envia, Shift+Enter quebra linha)"></textarea>
               <div class="linha-botoes">
                 <button type="button" id="btn-cancelar" class="perigo" hidden>Parar</button>
@@ -510,11 +510,14 @@
             </form>
           </div>
 
+          <div id="painel-timeline" class="painel-timeline">
           <div id="tl" class="tl" hidden>
             <div class="tl-barra">
               <button id="tl-inicio" title="Ir ao início (Home)">⏮</button>
               <button id="tl-tocar" class="tl-tocar" title="Tocar / pausar (Espaço)">▶</button>
               <span class="tl-tempo"><span id="tl-tempo">00:00.00</span> / <span id="tl-total">00:00.00</span></span>
+              <button id="tl-quadro" title="Salvar o quadro do cursor como imagem (PNG)">📷</button>
+              <button id="tl-zonas" title="Zonas seguras do Reels/TikTok na prévia (não aparecem no vídeo exportado)">▦</button>
               <span class="tl-sep"></span>
               <div id="tl-ferramentas" class="segmentado tl-ferramentas">
                 <button data-f="selecao" title="Selecionar, mover e aparar (A)">➤</button>
@@ -539,6 +542,8 @@
               <select id="tl-formato" class="tl-formato" title="Formato do vídeo"></select>
               <button id="tl-fc-abrir" title="Abre esta timeline no Filmcraft. Textos, legendas e blocos vão como um vídeo de referência." hidden>Abrir no Filmcraft</button>
               <button id="tl-fc-trazer" title="Recebe o que foi salvo no Filmcraft" hidden>Trazer</button>
+              <button id="tl-pr-enviar" title="Cria no Premiere uma sequência nova com esta timeline (cortes nativos; textos e legendas renderizados por cima)" hidden>Enviar ao Premiere</button>
+              <button id="tl-pr-trazer" title="Lê a sequência aberta no Premiere e cria uma timeline nova &quot;(do Premiere)&quot; com os cortes de lá. Esta timeline não muda." hidden>Trazer do Premiere</button>
               <span id="tl-aviso" class="tl-aviso"></span>
               <button id="tl-ima" class="tl-ima" title="Encaixar nas pontas dos outros itens e no cursor">🧲</button>
               <button id="tl-ajustar" title="Mostrar o vídeo inteiro">Ajustar</button>
@@ -556,11 +561,57 @@
               </div>
             </div>
           </div>
+          <div id="hftl" class="tl hftl" hidden>
+            <div class="tl-barra">
+              <button id="hftl-inicio" title="Ir ao início (Home)">⏮</button>
+              <button id="hftl-tocar" class="tl-tocar" title="Tocar / pausar (Espaço)">▶</button>
+              <span class="tl-tempo"><span id="hftl-tempo">00:00.00</span> / <span id="hftl-total">00:00.00</span></span>
+              <span class="tl-sep"></span>
+              <button id="hftl-dividir" title="Dividir os clipes selecionados no cursor (S ou Ctrl+K)">✂ Dividir</button>
+              <button id="hftl-duplicar" title="Duplicar os selecionados logo depois deles (Ctrl+Shift+D)">⧉ Duplicar</button>
+              <button id="hftl-excluir" title="Excluir os selecionados (Del)">🗑 Excluir</button>
+              <button id="hftl-desfazer" title="Desfazer (Ctrl+Z)">↶</button>
+              <button id="hftl-refazer" title="Refazer (Ctrl+Y ou Ctrl+Shift+Z)">↷</button>
+              <span class="tl-sep"></span>
+              <div id="hftl-props" class="hftl-props"></div>
+              <span id="hftl-aviso" class="tl-aviso"></span>
+              <button id="hftl-studio" title="Abre o Studio do próprio HyperFrames numa janela à parte">Studio</button>
+              <button id="hftl-ima" class="tl-ima ativo" title="Encaixar nas pontas dos outros clipes e no cursor">🧲</button>
+              <button id="hftl-ajustar" title="Mostrar o vídeo inteiro">Ajustar</button>
+              <input id="hftl-zoom" class="tl-zoom" type="range" min="0" max="1" step="0.001" title="Zoom (Ctrl+roda do mouse)" />
+            </div>
+            <div id="hftl-corpo" class="tl-corpo">
+              <div id="hftl-conteudo" class="tl-conteudo">
+                <div id="hftl-regua-linha" class="tl-regua-linha">
+                  <div class="tl-canto"></div>
+                  <div id="hftl-regua" class="tl-regua"></div>
+                </div>
+                <div id="hftl-trilhas"></div>
+                <div id="hftl-guia" class="tl-guia" hidden></div>
+                <div id="hftl-cursor" class="tl-cursor"></div>
+                <div id="hftl-vazio" class="hftl-vazio" hidden></div>
+              </div>
+            </div>
+          </div>
+          </div>
           </div>
         </section>
       </main>
     </div>
 
+    <dialog id="dlg-atributos" class="dlg-atributos">
+      <h2>Colar atributos</h2>
+      <label class="ca-fonte">De <select id="ca-fonte"></select></label>
+      <p id="ca-origem" class="ca-origem"></p>
+      <div id="ca-grupos" class="ca-grupos"></div>
+      <div class="tt-acoes">
+        <button id="ca-salvar" type="button" title="Guarda os grupos marcados do clipe copiado como um estilo (kit do cliente), para usar em qualquer projeto">Salvar como estilo…</button>
+        <button id="ca-apagar" type="button" title="Apaga este estilo salvo">Apagar estilo</button>
+        <span style="flex:1"></span>
+        <button id="ca-cancelar" type="button">Cancelar</button>
+        <button id="ca-colar" type="button" class="primario">Colar</button>
+      </div>
+    </dialog>
     <dialog id="dlg-transcricao">
       <h2>Transcrição da timeline</h2>
       <div id="tt-corpo" class="tt-corpo" data-estado="rodando">
@@ -577,6 +628,12 @@
         <div class="tt-resultado">
           <div id="tt-resumo" class="tt-resumo"></div>
           <div id="tt-aviso" class="tt-aviso"></div>
+          <div class="tt-edicao">
+            <span class="tt-dica">Clique numa palavra para ir até ela; arraste (ou Shift+clique) para selecionar.</span>
+            <button id="tt-cortar" type="button" disabled title="Corta o trecho das palavras selecionadas em todas as faixas e fecha o vão">✂ Cortar seleção</button>
+            <button id="tt-vicios" type="button" title="Procura hesitações (é…, hã, hum), “né” e “tipo” soltos e repetições, para você aprovar">Detectar vícios e repetições</button>
+          </div>
+          <div id="tt-sugestoes" class="tt-sugestoes" hidden></div>
           <div id="tt-lista" class="tt-lista"></div>
         </div>
       </div>
@@ -593,6 +650,7 @@
       <div class="exp-corpo">
         <div class="exp-capa"><video id="exp-capa" muted preload="metadata"></video></div>
         <div class="exp-campos">
+          <div id="exp-qa" class="exp-qa" hidden></div>
           <label id="exp-linha-nome">Nome <input id="exp-nome" /></label>
           <label>Exportar para
             <span class="exp-pasta">
@@ -626,6 +684,7 @@
           <label>Taxa de quadros <select id="exp-fps"></select></label>
           <label>Espaço de cores <span class="exp-fixo">Rec. 709 SDR</span></label>
           <label class="exp-marca"><input type="checkbox" id="render-sem-audio" /> Sem áudio</label>
+          <label class="exp-marca" title="Mede o som do vídeo pronto e ajusta para −14 LUFS, o volume em que Reels, TikTok e YouTube tocam (pico até −1 dB). O vídeo não é recodificado."><input type="checkbox" id="render-normalizar" /> Padronizar volume para as redes (−14 LUFS)</label>
           <hr />
           <div class="exp-linha" id="exp-linha-motor">Montar com
             <div class="segmentado" id="seg-motor" title="Quem monta o vídeo final. Rápido: o ffmpeg monta tudo de uma vez, na placa de vídeo; o que ele não cobre (transições especiais, keyframes em clipes, camada de ajuste) vai para o Filmcraft. Se o Filmcraft falhar, o app usa o Remotion.">
@@ -634,6 +693,7 @@
               <button type="button" data-v="remotion">Remotion</button>
             </div>
           </div>
+          <div class="exp-motor-aviso" id="exp-motor-aviso" hidden></div>
           <div class="exp-linha">Processar na
             <div class="segmentado" id="seg-modo">
               <button type="button" data-v="gpu">GPU</button>
@@ -657,11 +717,20 @@
         <label>Modelo do Claude
           <select id="cfg-modelo"></select>
         </label>
+        <label>Modelo dos ajustes (pedidos no chat depois da montagem; um mais barato gasta bem menos)
+          <select id="cfg-modelo-ajustes"></select>
+        </label>
         <label>Esforço do modelo
           <select id="cfg-esforco"></select>
         </label>
         <label>Chave de API da Anthropic (opcional — se vazio, usa o login da sua conta Claude)
           <input id="cfg-apikey" type="password" placeholder="sk-ant-…" />
+        </label>
+        <label>Chave da API do Pexels (opcional — grátis em pexels.com/api; deixa o Claude buscar fotos e vídeos de lá)
+          <input id="cfg-pexels" type="password" />
+        </label>
+        <label>Chave da API do Pixabay (opcional — grátis em pixabay.com/api/docs)
+          <input id="cfg-pixabay" type="password" />
         </label>
         <label>Montagem das timelines de um lote
           <select id="cfg-lote">
@@ -676,6 +745,10 @@
         <label>Modelo do Whisper <input id="cfg-whisper-modelo" /></label>
         <label>ffmpeg <input id="cfg-ffmpeg" /></label>
         <label>Pasta de skills do HyperFrames <input id="cfg-skills" /></label>
+        <div class="cfg-cache">
+          <span id="cfg-cache-info">Cache: medindo…</span>
+          <button type="button" id="cfg-cache-limpar" title="Apaga cópias leves, mídia otimizada e pré-renders dos outros projetos. O projeto aberto fica intacto; o resto é refeito quando o projeto for aberto de novo.">Limpar cache dos outros projetos</button>
+        </div>
         <button type="button" id="cfg-atalhos" class="cfg-atalhos">⌨ Atalhos de teclado…</button>
         <div class="linha-botoes">
           <button value="cancelar">Cancelar</button>
@@ -688,6 +761,12 @@
     <script src="app.js"></script>
     <script src="packs.js"></script>
     <script src="dock.js"></script>
+    <script src="colar-atributos.js"></script>
+    <script src="edicao-texto.js"></script>
+    <script src="rampas.js"></script>
+    <script src="verificar.js"></script>
     <script src="timeline.js"></script>
+    <script src="hfprevia.js"></script>
+    <script src="hftimeline.js"></script>
   </body>
 </html>

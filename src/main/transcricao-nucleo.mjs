@@ -14,6 +14,22 @@ export function limparTranscricao({ segmentos = [], palavras = [] }) {
   return { segmentos: ok, palavras: palavras.filter(dentro) };
 }
 
+// Resposta do Groq (verbose_json) no formato do app. O Groq às vezes marca uma palavra um pouco antes ou depois da frase
+// dela: a frase é esticada até as suas palavras, senão limparTranscricao jogaria fora a primeira de cada uma.
+export function doGroq({ segments = [], words = [] }) {
+  const palavras = words.map((w) => ({ inicio: w.start, fim: w.end, texto: w.word.trim() })).filter((p) => p.texto);
+  const segmentos = segments.map((s) => ({ inicio: s.start, fim: s.end, texto: s.text.trim() })).filter((s) => s.texto);
+  const originais = segmentos.map((s) => ({ ...s }));
+  for (const p of palavras) {
+    const meio = (p.inicio + p.fim) / 2;
+    const n = originais.findIndex((s) => meio >= s.inicio && meio <= s.fim);
+    if (n < 0) continue;
+    segmentos[n].inicio = Math.min(segmentos[n].inicio, p.inicio);
+    segmentos[n].fim = Math.max(segmentos[n].fim, p.fim);
+  }
+  return { segmentos, palavras };
+}
+
 // Tempo com fala, juntando segmentos que se encostam (o Whisper às vezes sobrepõe um pouco).
 function segundosComFala(segmentos) {
   const ordem = [...segmentos].sort((a, b) => a.inicio - b.inicio);

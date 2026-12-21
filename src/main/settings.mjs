@@ -19,6 +19,7 @@ export const PADRAO = {
   ffmpegPath: 'ffmpeg',
   modeloClaude: 'claude-opus-5-5',
   esforcoClaude: 'high', // low | medium | high | xhigh
+  modeloAjustes: 'claude-sonnet-5-5', // pedidos depois da montagem; '' = o mesmo da montagem
   apiKey: '',
   atalhos: {}, // id da ação -> teclas, só o que o usuário mudou (ver ACOES_TECLADO em renderer/timeline.js)
   renderModo: 'gpu', // gpu | cpu
@@ -32,6 +33,7 @@ export const PADRAO = {
   renderFps: 0, // 0 = o do projeto
   renderPasta: '', // vazio = renders/ da timeline
   renderSemAudio: false,
+  renderNormalizar: false, // padroniza o volume em −14 LUFS no fim da exportação
 };
 
 // Arquivo próprio do app, ao lado das configurações.

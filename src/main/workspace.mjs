@@ -12,19 +12,19 @@ import { duracaoDaImagem } from './limites-fonte.mjs';
 import { lerRoteiro } from './roteiro.mjs';
 import { trechoDoRoteiro } from './conferir-nucleo.mjs';
 
-const HYPERFRAMES_VERSAO = '0.8.217';
+const HYPERFRAMES_VERSAO = '0.10.45';
 
 const PACOTE_WORKSPACE = {
   name: 'claude-video-studio-workspace',
   private: true,
   type: 'module',
   dependencies: {
-    remotion: '4.0.539',
-    '@remotion/cli': '4.0.539',
-    '@remotion/google-fonts': '4.0.539',
-    '@remotion/media-utils': '4.0.539',
-    '@remotion/player': '4.0.539',
-    '@remotion/transitions': '4.0.539',
+    remotion: '4.0.550',
+    '@remotion/cli': '4.0.550',
+    '@remotion/google-fonts': '4.0.550',
+    '@remotion/media-utils': '4.0.550',
+    '@remotion/player': '4.0.550',
+    '@remotion/transitions': '4.0.550',
     react: '^19.3.1',
     'react-dom': '^19.3.1',
     hyperframes: HYPERFRAMES_VERSAO,
@@ -115,15 +115,26 @@ function copiarChromeHyperframes(onLinha) {
   onLinha?.('Chrome do HyperFrames copiado.');
 }
 
-function copiarSkills(onLinha) {
-  const origem = carregar().skillsOrigem;
+// Só as skills que o prompt do agente manda usar. O agente não carrega mais as configurações do usuário (plugins,
+// hooks e as ~45 skills de ~/.claude), que pesavam em toda chamada; estas ficam no workspace.
+const SKILLS_DO_APP = /^(edicao-reels-estetica|roteiros-estetica-automotiva|caption-animation|short-form-video|lower-thirds|countdown-video|remotion-.*|hyperframes|hyperframes-registry)$/;
+
+export function garantirSkills(onLinha) {
   const destino = path.join(dirs().ws, '.claude', 'skills');
-  if (!origem || !fs.existsSync(origem)) {
+  if (fs.existsSync(destino) && fs.readdirSync(destino).length) return;
+  copiarSkills(onLinha);
+}
+
+function copiarSkills(onLinha) {
+  let origem = carregar().skillsOrigem;
+  const destino = path.join(dirs().ws, '.claude', 'skills');
+  if (!origem || !fs.existsSync(origem)) origem = path.join(os.homedir(), '.claude', 'skills');
+  if (!fs.existsSync(origem)) {
     onLinha?.(`Pasta de skills não encontrada (${origem}); seguindo sem as skills.`);
     return;
   }
   fs.mkdirSync(destino, { recursive: true });
-  for (const nome of fs.readdirSync(origem)) {
+  for (const nome of fs.readdirSync(origem).filter((n) => SKILLS_DO_APP.test(n))) {
     fs.cpSync(path.join(origem, nome), path.join(destino, nome), { recursive: true, force: true });
   }
   onLinha?.('Skills de edição copiadas para o workspace.');
@@ -681,14 +692,14 @@ export async function timelineEmBranco(id) {
 }
 
 // Cópia editável da montagem: só os dados da timeline, nunca os materiais. Conversa e renders começam do zero.
-export function duplicarTimeline(id) {
+export function duplicarTimeline(id, nome) {
   const atual = lerProjeto(id);
   const projeto = lerDoDisco(atual.projetoId);
-  const rotulo = `${atual.rotulo} (cópia)`;
+  const rotulo = String(nome ?? '').trim().slice(0, 80) || `${atual.rotulo} (cópia)`;
   const timelineId = pastaNovaDeTimeline(projeto, rotulo);
   const origem = caminhoTimeline(id);
   const destino = path.join(dirs().projetos, atual.projetoId, 'timelines', timelineId);
-  const deFora = new Set(['renders', '.previa', 'filmcraft', 'assets']);
+  const deFora = new Set(['renders', '.previa', 'filmcraft', 'assets', '.versoes']);
   fs.mkdirSync(path.join(destino, 'renders'), { recursive: true });
   for (const nome of fs.readdirSync(origem)) {
     if (!deFora.has(nome)) fs.cpSync(path.join(origem, nome), path.join(destino, nome), { recursive: true });

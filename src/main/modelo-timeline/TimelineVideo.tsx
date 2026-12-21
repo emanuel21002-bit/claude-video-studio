@@ -1,6 +1,6 @@
-import React, { useLayoutEffect, useMemo } from 'react';
+import React, { createContext, useContext, useLayoutEffect, useMemo } from 'react';
 import {
-  AbsoluteFill, Audio, Img, OffthreadVideo, Sequence, staticFile, interpolate, spring, useCurrentFrame, useVideoConfig, delayRender, continueRender,
+  AbsoluteFill, Audio, Img, OffthreadVideo, Sequence, staticFile, interpolate, spring, useCurrentFrame, useVideoConfig, delayRender, continueRender, getRemotionEnvironment,
 } from 'remotion';
 import { loadFont as anton } from '@remotion/google-fonts/Anton';
 import { loadFont as bebas } from '@remotion/google-fonts/BebasNeue';
@@ -52,6 +52,46 @@ export const semDesativados = (t: any) =>
 export const duracaoTimeline = (t: any): number =>
   Math.max(1, ...t.trilhas.flatMap((tr: any) => tr.itens.map((i: any) => i.inicio + i.duracao)));
 
+// ---------- música sob a voz ----------
+// Mesma conta de abaixar-nucleo.mjs (export rápido): um áudio com "abaixar" (0 a 1) desce para esse volume enquanto
+// algum outro som longo (narração, fala do vídeo) toca, com rampa para descer e subir.
+const VOZ_MINIMA = 1.5;
+const JUNTAR = 0.5;
+const RAMPA = 0.3;
+
+export function intervalosDeVoz(t: any): number[][] {
+  const brutos: number[][] = [];
+  for (const tr of t?.trilhas ?? []) {
+    const audio = tr.tipo === 'audio';
+    if (audio ? tr.muda : tr.oculta) continue;
+    for (const i of tr.itens ?? []) {
+      if (i.desativado || i.abaixar != null || !(i.duracao >= VOZ_MINIMA)) continue;
+      const vol = i.tipo === 'audio' ? i.volume ?? 1 : i.tipo === 'video' ? i.volume ?? 0 : 0;
+      if (vol > 0.05) brutos.push([i.inicio, i.inicio + i.duracao]);
+    }
+  }
+  brutos.sort((a, b) => a[0] - b[0]);
+  const juntos: number[][] = [];
+  for (const [a, b] of brutos) {
+    const ultimo = juntos[juntos.length - 1];
+    if (ultimo && a - ultimo[1] < JUNTAR) ultimo[1] = Math.max(ultimo[1], b);
+    else juntos.push([a, b]);
+  }
+  return juntos;
+}
+
+const prender = (x: number) => Math.max(0, Math.min(1, x));
+function ganhoAbaixado(vozes: number[][], T: number, nivel: number) {
+  let w = 0;
+  for (const [a, b] of vozes) {
+    if (a - RAMPA > T) break;
+    w = Math.max(w, prender((T - (a - RAMPA)) / RAMPA) * prender((b + RAMPA - T) / RAMPA));
+  }
+  return 1 - (1 - nivel) * w;
+}
+
+const VozesCtx = createContext<number[][]>([]);
+
 // ---------- keyframes ----------
 // { t (segundos desde o início do item), v, curva: linear|hold|bezier|easeIn|easeOut }.
 // A curva vale para o trecho que sai do keyframe, como no Filmcraft.
@@ -76,8 +116,11 @@ function facilitar(a: any, b: any, u: number) {
   return bezierY(1 / 3, sai ? 0 : 1 / 3, 2 / 3, chega ? 1 : 2 / 3, u);
 }
 
+// Chamado em todo quadro, para cada parâmetro animado: só copia e ordena quando os keyframes não estão em ordem.
+const emOrdem = (k: any[]) => (k.every((x, n) => !n || k[n - 1].t <= x.t) ? k : [...k].sort((a, b) => a.t - b.t));
+
 export function valorEm(kfs: any[], t: number) {
-  const k = [...kfs].sort((a, b) => a.t - b.t);
+  const k = emOrdem(kfs);
   if (t <= k[0].t) return k[0].v;
   if (t >= k[k.length - 1].t) return k[k.length - 1].v;
   const i = k.findIndex((x) => x.t > t);
@@ -321,7 +364,8 @@ function Transicao({ plano, inicio, fps, children }: { plano: any; inicio: numbe
   if (!plano?.saindo && !plano?.entrando) return <>{children}</>;
   const agora = inicio + frame / fps;
   const f = agora < (plano.entrando?.fim ?? -Infinity) ? plano.entrando : plano.saindo;
-  if (!f || agora < f.ini || agora > f.fim) return <>{children}</>;
+  // Mesma árvore dentro e fora da transição: trocar o invólucro remontava o vídeo e a prévia piscava preto.
+  if (!f || agora < f.ini || agora > f.fim) return <AbsoluteFill>{children}</AbsoluteFill>;
   const p = Math.max(0, Math.min(1, (agora - f.ini) / Math.max(1 / fps, f.fim - f.ini)));
   const { estilo, cortina } = estiloTransicao(f.tr, f === plano.entrando ? 'entra' : 'sai', p, f.comPar);
   return (
@@ -413,25 +457,61 @@ function estiloTexto(e: any = {}): React.CSSProperties {
   };
 }
 
+// Quebra as palavras em linhas de até `max` caracteres (sem cortar palavra). Sem limite, uma linha só e o navegador quebra.
+export function linhasDaLegenda<T extends { texto: string }>(palavras: T[], max?: number): T[][] {
+  if (!max) return [palavras];
+  const linhas: T[][] = [];
+  let atual: T[] = [];
+  let tam = 0;
+  for (const p of palavras) {
+    const extra = (atual.length ? 1 : 0) + p.texto.length;
+    if (atual.length && tam + extra > max) {
+      linhas.push(atual);
+      atual = [];
+      tam = 0;
+    }
+    tam += (atual.length ? 1 : 0) + p.texto.length;
+    atual.push(p);
+  }
+  if (atual.length) linhas.push(atual);
+  return linhas;
+}
+
+// Destaque da palavra falada: cor (padrão), fundo colorido atrás dela ou cor + aumentar.
+function estiloDestaque(e: any, ativa: boolean): React.CSSProperties | undefined {
+  if (!ativa || !e.corDestaque) return undefined;
+  if (e.destaque === 'fundo') return { background: e.corDestaque, borderRadius: '0.18em', padding: '0 0.12em', margin: '0 -0.12em', WebkitTextStroke: '0px transparent' };
+  if (e.destaque === 'escala') return { color: e.corDestaque, display: 'inline-block', transform: 'scale(1.15)' };
+  return { color: e.corDestaque };
+}
+
 function Legenda({ item }: { item: any }) {
   const frame = useCurrentFrame();
   const { fps, width } = useVideoConfig();
   const t = frame / fps;
   const e = item.estilo ?? {};
-  const palavras: any[] | undefined = item.palavras;
+  // Texto digitado sem tempos nem limite: como foi escrito, com as quebras de linha manuais.
+  if (!item.palavras?.length && !e.caracteresPorLinha) return <div style={{ ...estiloTexto(e), maxWidth: width * 0.86 }}>{item.texto}</div>;
+  const palavras: any[] = item.palavras?.length
+    ? item.palavras
+    : String(item.texto ?? '').split(/\s+/).filter(Boolean).map((texto: string) => ({ texto }));
+  const linhas = linhasDaLegenda(palavras, e.caracteresPorLinha);
   return (
     <div style={{ ...estiloTexto(e), maxWidth: width * 0.86 }}>
-      {palavras?.length
-        ? palavras.map((p, i) => {
+      {linhas.map((linha, l) => (
+        <div key={l}>
+          {linha.map((p, i) => {
             // Tempos das palavras são relativos ao início da legenda.
-            const ativa = t >= p.inicio && t < p.fim;
+            const ativa = p.inicio != null && t >= p.inicio && t < p.fim;
             return (
-              <span key={i} style={{ color: ativa && e.corDestaque ? e.corDestaque : undefined }}>
-                {p.texto}{i < palavras.length - 1 ? ' ' : ''}
-              </span>
+              <React.Fragment key={i}>
+                <span style={estiloDestaque(e, ativa)}>{p.texto}</span>
+                {i < linha.length - 1 ? ' ' : ''}
+              </React.Fragment>
             );
-          })
-        : item.texto}
+          })}
+        </div>
+      ))}
     </div>
   );
 }
@@ -448,6 +528,7 @@ function CamadaAjuste({ item }: { item: any }) {
 
 function Item({ item, fps, url, volumeTrilha, proxies, atraso = 0, ajustes = [] }: { item: any; fps: number; url: (a: string) => string; volumeTrilha: number; proxies?: Record<string, string | null>; atraso?: number; ajustes?: any[] }) {
   const quadro = useCurrentFrame();
+  const vozes = useContext(VozesCtx);
   if (item.tipo === 'ajuste') return <CamadaAjuste item={item} />;
   const tAbs = item.inicio - atraso + quadro / fps;
   const luts = item.tipo === 'video' || item.tipo === 'imagem' ? lutsDe(item, ajustes, tAbs, url) : [];
@@ -460,7 +541,8 @@ function Item({ item, fps, url, volumeTrilha, proxies, atraso = 0, ajustes = [] 
       const fo = (item.fadeOut ?? 0) * fps;
       const entrada = fi > 0 ? Math.min(1, f / fi) : 1;
       const saida = fo > 0 ? Math.min(1, (durFrames - f) / fo) : 1;
-      return Math.max(0, (item.volume ?? 1) * volumeTrilha * entrada * saida);
+      const abaixar = item.abaixar != null ? ganhoAbaixado(vozes, item.inicio + f / fps, item.abaixar) : 1;
+      return Math.max(0, parametro(item, 'volume', f / fps, item.volume ?? 1) * volumeTrilha * entrada * saida * abaixar);
     };
     return <Audio src={url(item.arquivo)} trimBefore={trim} volume={volume} playbackRate={velocidade} />;
   }
@@ -477,9 +559,9 @@ function Item({ item, fps, url, volumeTrilha, proxies, atraso = 0, ajustes = [] 
     return (
       <Caixa item={item} durFrames={durFrames} atraso={atraso} ajustes={ajustes}>
         {luts.length ? (
-          <VideoComLut luts={luts} src={proxies?.[item.arquivo] ?? url(item.arquivo)} trimBefore={trim} playbackRate={velocidade} volume={(item.volume ?? 0) * volumeTrilha} muted={!(item.volume ?? 0) || !volumeTrilha} style={estilo} />
+          <VideoComLut luts={luts} src={proxies?.[item.arquivo] ?? url(item.arquivo)} trimBefore={trim} playbackRate={velocidade} volume={(f: number) => parametro(item, 'volume', f / fps, item.volume ?? 0) * volumeTrilha} muted={!(item.volume ?? 0) && !item.keyframes?.volume?.length || !volumeTrilha} style={estilo} />
         ) : (
-          <OffthreadVideo src={proxies?.[item.arquivo] ?? url(item.arquivo)} trimBefore={trim} playbackRate={velocidade} volume={(item.volume ?? 0) * volumeTrilha} muted={!(item.volume ?? 0) || !volumeTrilha} style={estilo} />
+          <OffthreadVideo src={proxies?.[item.arquivo] ?? url(item.arquivo)} trimBefore={trim} playbackRate={velocidade} volume={(f: number) => parametro(item, 'volume', f / fps, item.volume ?? 0) * volumeTrilha} muted={!(item.volume ?? 0) && !item.keyframes?.volume?.length || !volumeTrilha} style={estilo} />
         )}
       </Caixa>
     );
@@ -509,16 +591,45 @@ function Item({ item, fps, url, volumeTrilha, proxies, atraso = 0, ajustes = [] 
       </Caixa>
     );
   }
+  if (item.tipo === 'aninhada') {
+    return (
+      <Caixa item={item} durFrames={durFrames} atraso={atraso} ajustes={ajustes}>
+        <Aninhada item={item} fps={fps} url={url} proxies={proxies} volumeFora={volumeTrilha} />
+      </Caixa>
+    );
+  }
   if (item.tipo === 'bloco') {
     const Bloco = blocos[item.componente];
     if (!Bloco) return null;
     return (
       <Caixa item={item} durFrames={durFrames} ajustes={ajustes}>
-        <Bloco {...(item.props ?? {})} duracaoFrames={durFrames} />
+        {/* props novas remontam e tentam de novo; código novo já remonta o player */}
+        <ProtecaoBloco key={JSON.stringify(item.props ?? {})} nome={item.componente}>
+          <Bloco {...(item.props ?? {})} duracaoFrames={durFrames} />
+        </ProtecaoBloco>
       </Caixa>
     );
   }
   return null;
+}
+
+// Bloco escrito pela IA que dá erro: na prévia, vira um aviso no lugar dele em vez de derrubar o player inteiro.
+// No render o erro segue adiante, para o vídeo não sair sem o bloco sem ninguém perceber.
+class ProtecaoBloco extends React.Component<{ nome: string; children: React.ReactNode }, { erro: string | null }> {
+  state = { erro: null as string | null };
+  static getDerivedStateFromError(e: any) {
+    if (getRemotionEnvironment().isRendering) throw e;
+    return { erro: String(e?.message ?? e).split('\n')[0] };
+  }
+  render() {
+    if (!this.state.erro) return this.props.children;
+    return (
+      <div style={{ position: 'absolute', left: 16, top: 16, maxWidth: '80%', padding: '10px 14px', borderRadius: 8, background: 'rgba(160,20,20,0.85)', color: '#fff', font: '600 26px/1.3 sans-serif' }}>
+        Bloco "{this.props.nome}" com erro: {this.state.erro}
+        <div style={{ fontWeight: 400, fontSize: 22, opacity: 0.85 }}>Peça ao Claude para corrigir ou remova o bloco.</div>
+      </div>
+    );
+  }
 }
 
 type PropsTrilha = { trilha: any; fps: number; url: (a: string) => string; proxies?: Record<string, string | null>; ajustes?: any[] };
@@ -565,7 +676,9 @@ const ItensDaTrilha = React.memo(({ trilha, fps, url, proxies, itens, plano, aju
             key={item.id}
             from={de}
             durationInFrames={Math.max(1, ate - de)}
-            premountFor={item.tipo === 'video' ? fps : undefined}
+            // Áudio também: sem pré-montar, o clipe colado depois de um corte pegava a tag <audio> que o anterior
+            // acabou de esvaziar e carregava o arquivo já tocando; atrasado, o player voltava o tempo e o som repetia.
+            premountFor={item.tipo === 'video' || item.tipo === 'audio' ? fps : undefined}
             name={item.texto ?? item.arquivo ?? item.componente ?? item.tipo}
             style={item.mesclagem ? { mixBlendMode: item.mesclagem } : undefined}
           >
@@ -580,6 +693,31 @@ const ItensDaTrilha = React.memo(({ trilha, fps, url, proxies, itens, plano, aju
 });
 
 // Fontes que o usuário adicionou no app: "fontes" na timeline mapeia a família para o arquivo em assets/. O render espera o carregamento.
+// Sequência aninhada: as faixas de dentro, desenhadas como a timeline de fora, a partir do corte de dentro
+// (corteInicio). Movimento, opacidade e efeitos da aninhada valem para tudo (Caixa em volta).
+function Aninhada({ item, fps, url, proxies, volumeFora }: { item: any; fps: number; url: (a: string) => string; proxies?: Record<string, string | null>; volumeFora: number }) {
+  const trilhas = useMemo(() => {
+    const lista = (item.trilhas ?? []).map((tr: any) => ({ ...tr, itens: (tr.itens ?? []).filter((i: any) => !i.desativado) }));
+    const solo = lista.some((tr: any) => tr.tipo === 'audio' && tr.solo);
+    return lista.map((tr: any) => (tr.tipo === 'audio' && (!volumeFora || (solo && !tr.solo)) ? { ...tr, muda: true } : tr));
+  }, [item.trilhas, volumeFora]);
+  const ajustesAcima = useMemo(() => {
+    const visiveis = trilhas.map((tr: any) => (tr.tipo !== 'audio' && !tr.oculta ? tr.itens.filter((i: any) => i.tipo === 'ajuste' && i.efeitos) : []));
+    return trilhas.map((_: any, k: number) => visiveis.slice(k + 1).flat());
+  }, [trilhas]);
+  return (
+    <Sequence from={-Math.round((item.corteInicio ?? 0) * fps)} name={`Aninhada: ${item.nome ?? item.id}`}>
+      {trilhas.map((tr: any, k: number) => (tr.oculta ? null : <Trilha key={tr.id} trilha={tr} fps={fps} url={url} proxies={proxies} ajustes={tr.tipo === 'audio' ? undefined : ajustesAcima[k]} />))}
+    </Sequence>
+  );
+}
+
+// Marcador invisível com o quadro desenhado: o motor próprio do app (motor-camada.mjs) só captura a tela quando ele
+// mostra o quadro pedido. Não aparece na imagem.
+function Marcador() {
+  return <div data-quadro-atual={useCurrentFrame()} style={{ display: 'none' }} />;
+}
+
 const fontesRegistradas = new Set<string>();
 function useFontesDoUsuario(fontes: Record<string, string> | undefined, url: (a: string) => string) {
   const chave = JSON.stringify(fontes ?? {});
@@ -602,7 +740,12 @@ function useFontesDoUsuario(fontes: Record<string, string> | undefined, url: (a:
 
 export const TimelineVideo: React.FC<{ timeline: any; baseAssets?: string; proxies?: Record<string, string | null>; janela?: boolean }> = ({ timeline: bruta, baseAssets, proxies, janela }) => {
   // Clipe desativado (V na timeline) continua no arquivo, mas não aparece nem toca.
-  const timeline = useMemo(() => semDesativados(bruta), [bruta]);
+  // Solo numa faixa de áudio (S no cabeçalho): as outras faixas de áudio ficam mudas.
+  const timeline = useMemo(() => {
+    const t = semDesativados(bruta);
+    if (!t.trilhas.some((tr: any) => tr.tipo === 'audio' && tr.solo)) return t;
+    return { ...t, trilhas: t.trilhas.map((tr: any) => (tr.tipo === 'audio' && !tr.solo ? { ...tr, muda: true } : tr)) };
+  }, [bruta]);
   const { fps } = useVideoConfig();
   const Componente = janela ? TrilhaNaJanela : Trilha;
   const url = useMemo(
@@ -615,11 +758,15 @@ export const TimelineVideo: React.FC<{ timeline: any; baseAssets?: string; proxi
     const visiveis = timeline.trilhas.map((tr: any) => (tr.tipo !== 'audio' && !tr.oculta ? tr.itens.filter((i: any) => i.tipo === 'ajuste' && i.efeitos) : []));
     return timeline.trilhas.map((_: any, k: number) => visiveis.slice(k + 1).flat());
   }, [timeline]);
+  const vozes = useMemo(() => (timeline.trilhas.some((tr: any) => tr.itens.some((i: any) => i.abaixar != null)) ? intervalosDeVoz(timeline) : []), [timeline]);
   return (
+    <VozesCtx.Provider value={vozes}>
     <AbsoluteFill data-comp-raiz="" style={{ backgroundColor: timeline.fundo ?? '#000' }}>
+      <Marcador />
       {timeline.trilhas.map((trilha: any, k: number) =>
         trilha.oculta ? null : <Componente key={trilha.id} trilha={trilha} fps={fps} url={url} proxies={proxies} ajustes={trilha.tipo === 'audio' ? undefined : ajustesAcima[k]} />,
       )}
     </AbsoluteFill>
+    </VozesCtx.Provider>
   );
 };

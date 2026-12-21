@@ -600,7 +600,7 @@ body.redimensionando video, body.redimensionando .previa-host { pointer-events: 
 /* Seleção por retângulo na timeline */
 .tl-marquee { position: fixed; z-index: 50; pointer-events: none; border: 1px solid var(--acento-2); background: rgba(245, 184, 143, 0.16); }
 
-/* ==========================================================================
+/* ===================================================================
    Tema Filmcraft: cinza neutro, bordas finas, azul de destaque, cabeçalho de 38 px
    com a casinha à esquerda, as abas do app e o título no centro.
    ========================================================================== */
@@ -756,7 +756,7 @@ body.no-projeto .vista.editor.ativa { height: 100%; }
 .fonte-fechar { padding: 0 6px; border: none; background: transparent; font-size: 16px; color: var(--fraco); }
 .fonte-tela { position: relative; flex: 1; min-height: 120px; background: #000; display: grid; place-items: center; overflow: hidden; }
 .fonte-tela video, .fonte-tela img { width: 100%; height: 100%; object-fit: contain; }
-.fonte-onda { position: absolute; inset: 20% 4%; background-repeat: no-repeat; background-size: 100% 100%; opacity: 0.9; pointer-events: none; }
+.fonte-tela canvas.fonte-ondas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; touch-action: none; }
 .fonte-trilho { position: relative; flex: none; height: 14px; background: #141414; border-top: 1px solid var(--borda); cursor: pointer; }
 .fonte-faixa { position: absolute; top: 3px; bottom: 3px; background: rgba(64, 150, 243, 0.45); border-left: 2px solid #4096f3; border-right: 2px solid #4096f3; pointer-events: none; }
 .fonte-cursor { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #5895ec; pointer-events: none; }
@@ -772,7 +772,7 @@ body.no-projeto .vista.editor.ativa { height: 100%; }
 .fonte-arrastar:active { cursor: grabbing; }
 
 
-/* ==========================================================================
+/* ===================================================================
    Editor em painéis encaixáveis (dock), como no Filmcraft
    ========================================================================== */
 .vista.editor.ativa { display: flex; flex-direction: column; gap: 0; padding: 0; overflow: hidden; background: #000; }
@@ -824,7 +824,7 @@ body.dock-arrastando video, body.dock-arrastando .previa-host, body.dock-arrasta
 .painel-previa .renders { margin: 0; flex: none; font-size: 13px; }
 .painel-previa .renders ul { max-height: 90px; overflow-y: auto; }
 .dock-painel > .painel-chat { border-left: none; }
-.dock-painel > .tl { border-top: none; }
+.dock-painel > .tl, .painel-timeline > .tl { border-top: none; }
 
 /* origem: o vídeo cabe inteiro; com zoom, arrasta */
 .fonte-tela { display: block; }
@@ -838,7 +838,9 @@ body.dock-arrastando video, body.dock-arrastando .previa-host, body.dock-arrasta
 .tl-redim { position: absolute; left: 0; right: 0; bottom: -3px; height: 6px; cursor: row-resize; z-index: 4; }
 .tl-redim:hover { background: rgba(64, 150, 243, 0.6); }
 .tl-codigo { flex-shrink: 0; }
-.tl-linha { overflow: hidden; }
+/* clip, não hidden: hidden faz da linha uma área de rolagem, e o cabeçalho da faixa (sticky) ficava preso nela em vez
+   de parar no canto esquerdo ao rolar a timeline para a direita. */
+.tl-linha { overflow: clip; }
 
 .sel-workspace { width: auto; max-width: 240px; padding: 5px 8px; }
 .dlg-workspace { width: 360px; }
@@ -998,8 +1000,7 @@ body.movendo-itens, body.movendo-itens * { cursor: grabbing !important; }
 .sub-tocar { width: 32px; padding: 4px 0; }
 .sub-dica { color: var(--fraco); font-size: 11px; }
 
-/* ==========================================================================
-   Decupar áudios: narrações à esquerda, ajustes em grupos à direita, ações num rodapé fixo.
+/* ===================================================================   Decupar áudios: narrações à esquerda, ajustes em grupos à direita, ações num rodapé fixo.
    ========================================================================== */
 .vista.decupar { text-align: left; padding-bottom: 0; }
 .decupar .dc-cab { margin-bottom: 18px; }
@@ -1290,3 +1291,347 @@ body.transformando, body.transformando * { user-select: none; }
 .pr-linha .kf-controles[hidden] { display: none; }
 body.arrastando-valor, body.arrastando-valor * { cursor: ew-resize !important; user-select: none; }
 .inspetor .pr-linha .kf-curva { width: 64px; margin: 0; padding: 1px 2px; font-size: 11px; }
+
+.pasta-cab { position: relative; }
+.pasta-txt { flex: 1; min-width: 0; }
+.pasta-excluir { flex: none; background: none; border: 0; color: var(--fraco); cursor: pointer; padding: 2px 6px; border-radius: 6px; opacity: 0; font-size: 13px; }
+.pasta-cab:hover .pasta-excluir { opacity: 1; }
+.pasta-excluir:hover { background: #4a2328; color: #ff8a8a; }
+
+.pasta-check { flex: none; margin: 3px 2px 0 0; accent-color: #e05a5a; cursor: pointer; }
+.lista-projetos li.pasta.marcada .pasta-cab { background: #3a2226; }
+#barra-excluir { display: flex; align-items: center; gap: 8px; padding: 6px 10px; margin-bottom: 6px; border: 1px solid #5a2a30; border-radius: 8px; background: #2a1a1d; font-size: 12px; user-select: none; }
+#barra-excluir label { display: flex; gap: 4px; align-items: center; cursor: pointer; }
+#barra-excluir .conta { flex: 1; color: var(--fraco); }
+#barra-excluir button { width: auto; padding: 4px 10px; border-radius: 6px; border: 1px solid var(--borda); background: var(--painel-2); color: inherit; cursor: pointer; }
+#barra-excluir .excluir { background: #a8323c; border-color: #c2414b; color: #fff; }
+#barra-excluir .excluir:disabled { opacity: .5; cursor: default; }
+/* A caixinha não herda o estilo dos campos de texto (largura 100%, padding). */
+.pasta-cab input.pasta-check, #barra-excluir input[type=checkbox] { width: 14px; height: 14px; min-width: 0; padding: 0; margin: 3px 0 0; flex: 0 0 14px; }
+#barra-excluir input[type=checkbox] { margin: 0; }
+.pasta-cab .pasta-txt { flex: 1 1 auto; min-width: 0; }
+.lista-projetos { user-select: none; }
+
+/* ---------- Editor compacto: menos altura em barras e cabeçalhos, mais espaço para prévia e timeline ---------- */
+/* Cabeçalho do projeto numa linha só: nome, abas das timelines e botões. O estilo e o formato ficam no nome (title). */
+/* Em tela estreita os botões descem para uma segunda linha, em vez de esconder as abas. */
+.vista.editor .cab-editor { padding: 3px 10px; gap: 4px 12px; flex-wrap: wrap; }
+.vista.editor .cab-editor > div:first-child { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1 1 auto; }
+.vista.editor .cab-editor .linha-botoes { margin-left: auto; }
+.vista.editor .cab-editor h2 { margin: 0; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 240px; flex: 0 1 auto; }
+.vista.editor .cab-editor #ed-info { display: none; }
+.vista.editor .abas-timeline-linha { margin: 0; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.vista.editor .aba-timeline, .vista.editor .aba-acao { padding: 2px 9px; font-size: 11.5px; flex: none; }
+.vista.editor .cab-editor .linha-botoes { gap: 6px; flex-wrap: nowrap; flex: none; }
+.vista.editor .cab-editor .linha-botoes button { padding: 3px 10px; font-size: 12px; }
+.vista.editor .cab-editor .barra-render { gap: 6px; }
+.vista.editor .cab-editor .progresso { width: 160px; height: 24px; border-radius: 4px; }
+.vista.editor .cab-editor #prog-txt { line-height: 22px; padding: 0 8px; }
+.vista.editor .cab-editor .segmentado button { padding: 2px 10px; font-size: 12px; }
+.vista.editor .sel-workspace { padding: 2px 6px; font-size: 12px; max-width: 160px; }
+
+/* Painéis encaixáveis: abas mais baixas e menos margem entre eles. */
+.dock-raiz { padding: 2px; }
+.dock-split.row > .dock-divisor { width: 3px; }
+.dock-split.col > .dock-divisor { height: 3px; }
+.dock-abas { height: 24px; padding: 0 4px; }
+.dock-aba { padding: 0 8px; font-size: 11.5px; }
+.dock-aba.ativo::after { left: 8px; right: 8px; bottom: 3px; }
+.dock-painel > .inspetor > .painel-aba { padding: 6px 8px; }
+.materiais-botoes { gap: 4px; }
+.materiais-botoes button { padding: 3px 6px; font-size: 12px; }
+
+/* Prévia e Claude */
+.renders > summary { padding: 3px 8px; font-size: 12px; }
+.cab-chat { padding: 4px 8px; gap: 6px; font-size: 12px; }
+.cab-chat select { padding: 2px 6px; font-size: 12px; }
+.mensagens { padding: 8px; gap: 6px; }
+.msg { padding: 6px 9px; font-size: 12.5px; }
+.form-chat { padding: 6px 8px; gap: 5px; }
+.form-chat textarea { padding: 5px 8px; font-size: 12.5px; }
+.form-chat .linha-botoes button { padding: 3px 12px; }
+.atalhos { gap: 4px; }
+.atalhos button { padding: 2px 8px; font-size: 11.5px; }
+
+/* Timeline: barra de ferramentas e cabeçalho das faixas menores. */
+.tl-barra { padding: 3px 6px; gap: 3px; }
+.tl-barra button { padding: 2px 6px; font-size: 11.5px; }
+.tl-barra select { padding: 2px 4px; font-size: 11.5px; max-width: 118px; }
+.tl-barra .tl-tocar { width: 30px; }
+.tl-barra .segmentado button { padding: 2px 6px; }
+.tl-regua-linha { height: 20px; }
+.tl-cab, .tl-canto { width: 150px; }
+.tl-barra input[type="range"] { width: 90px; }
+.tl-cab { font-size: 11.5px; }
+.tl-codigo { min-width: 22px; height: 18px; font-size: 10.5px; }
+
+/* ---------- Cabeçalho das faixas como no Premiere: destino, bloquear, olho / M / S, nome ---------- */
+.tl-cab { gap: 3px; padding: 0 4px 0 4px; }
+.tl-cab .tl-codigo { border: none; cursor: pointer; padding: 0 4px; background: #2f6bdf; color: #fff; font-size: 10.5px; }
+.tl-cab .tl-codigo.sem-alvo { background: transparent; color: var(--fraco); box-shadow: inset 0 0 0 1px #4b4b4b; }
+.tl-cab .tl-chave { flex: none; width: 18px; height: 18px; padding: 0; border: 1px solid transparent; border-radius: 3px; background: transparent; color: #8a8a8a; font-size: 11px; line-height: 16px; text-align: center; }
+.tl-cab .tl-chave:hover:not(:disabled) { background: #2f2f2f; color: var(--texto); border-color: #444; }
+.tl-cab .chave-bloqueada { font-size: 10px; opacity: 0.55; }
+.tl-cab .chave-bloqueada.ligada { opacity: 1; }
+.tl-cab .chave-oculta.ligada { color: var(--erro); }
+.tl-cab .chave-muda, .tl-cab .chave-solo { font-weight: 700; font-family: "Segoe UI", sans-serif; }
+.tl-cab .chave-muda.ligada { background: #2f6bdf; color: #fff; }
+.tl-cab .chave-solo.ligada { background: #d4a72c; color: #1a1a1a; }
+.tl-cab .tl-nome { margin-left: 2px; }
+.tl-nome-campo { flex: 1; min-width: 0; height: 18px; padding: 0 4px; font-size: 11.5px; }
+/* Faixa bloqueada: listras, como no Premiere. */
+.tl-linha.travada .tl-pista { background-image: repeating-linear-gradient(-45deg, rgba(255, 255, 255, 0.05) 0 6px, transparent 6px 12px); }
+.tl-linha.travada .tl-item { cursor: not-allowed; opacity: 0.75; }
+/* Sequência aninhada */
+.item-aninhada { background: #2f6b4f; }
+/* Propriedades com vários itens */
+.pr-varios { margin: 0 0 6px; padding: 5px 7px; border-radius: 4px; background: #1f2b3d; color: #b9cdf0; font-size: 11.5px; }
+
+/* Abas das timelines dentro do cabeçalho do painel Timeline (ver levarAbasDasTimelines em dock.js). */
+.dock-abas #ed-abas.no-painel { display: flex; align-items: center; flex-wrap: nowrap; gap: 3px; margin: 0 0 0 6px; padding-left: 8px; border-left: 1px solid #333; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.dock-abas #ed-abas.no-painel .aba-timeline, .dock-abas #ed-abas.no-painel .aba-acao { padding: 0 9px; height: 19px; line-height: 17px; font-size: 11px; border-radius: 3px; flex: none; cursor: pointer; }
+.dock-abas #ed-abas.no-painel .aba-timeline { background: #262626; border-color: #3a3a3a; color: var(--fraco); }
+.dock-abas #ed-abas.no-painel .aba-timeline.ativo { background: #2f6bdf; border-color: #2f6bdf; color: #fff; }
+.dock-abas #ed-abas.no-painel .aba-renomear { height: 19px; padding: 0 6px; font-size: 11px; width: 160px; }
+.tl-cab .chave-bloqueada { filter: grayscale(1); }
+
+/* Sequência aninhada aberta: abas de sequência no topo da timeline, como no Premiere. */
+.tl-aninhadas { display: flex; align-items: center; gap: 4px; padding: 3px 6px; background: #17251e; border-bottom: 1px solid #2f6b4f; flex: none; }
+.tl-aninhadas[hidden] { display: none; }
+.tl-aninhada-aba { padding: 1px 9px; font-size: 11.5px; border-radius: 3px; background: #222; border-color: #3a3a3a; color: var(--fraco); }
+.tl-aninhada-aba.ativo { background: #2f6b4f; border-color: #2f6b4f; color: #fff; cursor: default; }
+.tl-aninhada-seta { color: var(--fraco); font-size: 12px; }
+.tl-aninhada-fechar { margin-left: 4px; padding: 0 7px; font-size: 13px; line-height: 18px; background: transparent; border: none; color: var(--fraco); }
+.tl-aninhada-fechar:hover:not(:disabled) { color: var(--texto); background: #333; }
+
+/* Prévia ao vivo do HyperFrames: o player ocupa a área e encaixa o quadro sozinho. */
+.hfp-caixa { position: absolute; inset: 0; background: #000; }
+.hfp-caixa hyperframes-player { display: block; width: 100%; height: 100%; }
+.hfp-aviso { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 20px; text-align: center; color: var(--fraco); }
+
+/* ---------- Timeline HyperFrames ---------- */
+.painel-timeline { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.painel-timeline > .tl { flex: 1; min-height: 0; }
+.painel-timeline > .tl[hidden] { display: none; }
+.hftl .tl-barra { flex-wrap: nowrap; overflow: hidden; }
+.hftl .tl-aviso { flex: 1 1 60px; }
+.hftl-props { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 0 1 auto; overflow: hidden; font-size: 12px; color: var(--fraco); }
+.hftl-props label { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
+.hftl-props input { width: 66px; padding: 2px 4px; font-size: 12px; }
+.hftl-props-nome { max-width: 180px; color: var(--texto); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hftl-props-info { white-space: nowrap; }
+.hftl-vazio { position: absolute; left: 0; right: 0; top: 40px; text-align: center; color: var(--fraco); font-size: 13px; pointer-events: none; }
+.hftl-linha.aninhada .tl-cab { padding-left: 14px; font-size: 11px; }
+.hftl-linha.aninhada .tl-pista { background: color-mix(in srgb, var(--fundo) 88%, #2d7458); }
+.tl-codigo.audio { background: #2e7a4c; }
+.tl-codigo.aninhada { background: #3b3f4a; }
+.hftl-item { cursor: grab; }
+.hftl-item { overflow: clip; contain: none; }
+.hftl-item .tl-rotulo { position: sticky; left: 150px; display: inline-block; max-width: 100%; padding-top: 4px; }
+.hftl-item.arrastando { opacity: 0.85; z-index: 3; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5); }
+.hftl-item.conflito { outline: 2px dashed #f0c25a; outline-offset: -2px; }
+.hftl-item.com-aviso::after { content: "⚠"; position: absolute; right: 4px; top: 2px; font-size: 10px; color: #ffd166; pointer-events: none; }
+.hftl-fim { position: absolute; top: 0; height: 100%; border-left: 2px solid #c0392b; pointer-events: none; }
+body.hftl-arrastando, body.hftl-arrastando * { cursor: grabbing !important; }
+.hftl.bloqueada .tl-barra button:not(#hftl-tocar):not(#hftl-inicio):not(#hftl-ajustar):not(#hftl-ima) { opacity: 0.45; pointer-events: none; }
+.hftl.bloqueada .hftl-item { cursor: default; }
+.tl-menu-atalho { color: var(--fraco); }
+
+/* Materiais: botão de blocos/lista e o modo lista (uma linha por arquivo). */
+.materiais-botoes { grid-template-columns: 1fr 1fr auto; }
+.inspetor .materiais-modo { width: auto; margin: 0; padding: 3px 9px; }
+#materiais.lista .materiais-grade { display: flex; flex-direction: column; gap: 2px; }
+#materiais.lista .material { display: grid; grid-template-columns: 44px 1fr auto auto; align-items: center; gap: 8px; border-radius: 4px; contain-intrinsic-size: auto 30px; }
+#materiais.lista .material-mini { width: 44px; height: 26px; aspect-ratio: auto; font-size: 12px; }
+#materiais.lista .material-nome { padding: 0; font-size: 12px; }
+#materiais.lista .material-info { padding: 0 6px 0 0; font-size: 11px; }
+#materiais.lista .material-trocar { position: static; }
+
+/* Narração na mesma página dos materiais. */
+.bloco-narracao, .bloco-narrados { margin-top: 22px; }
+.bloco-narracao .check { display: block; margin-top: 10px; }
+
+/* App, não página: nada vira seleção de texto (rótulos, ícones, botões); só os campos onde se digita. */
+body { user-select: none; -webkit-user-drag: none; }
+input, textarea, select, [contenteditable="true"], [contenteditable=""] { user-select: text; }
+.tempo-arrastavel { cursor: ew-resize; }
+.tempo-arrastavel:hover { color: var(--texto, #fff); }
+
+
+/* ===================================================================
+   Acabamento de editor profissional (dez/2026): grafite com profundidade,
+   botões da timeline sem caixa, timecode em destaque e cores de clipe
+   na convenção dos NLEs (vídeo azul, áudio verde, gráficos em vinho/roxo).
+   Só cor, borda e espaçamento: o layout dos painéis (dock) não muda.
+   ========================================================================== */
+:root {
+  --fundo: #161618;
+  --painel: #1c1c1f;
+  --painel-2: #26262b;
+  --borda: #2c2c31;
+  --texto: #e6e6e9;
+  --fraco: #a3a3ab;
+  --apagado: #6b6b74;
+  --acento: #3d7bf2;
+  --acento-2: #5b93f6;
+  --campo: #111113;
+  --audio: #2f8a68;
+}
+body { -webkit-font-smoothing: antialiased; }
+
+/* barras de rolagem finas e escuras */
+* { scrollbar-width: thin; scrollbar-color: #3a3a41 transparent; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: #3a3a41; border: 3px solid transparent; border-radius: 10px; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background-color: #4c4c55; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+
+/* foco visível só pelo teclado */
+button:focus-visible, select:focus-visible { outline: 2px solid var(--acento-2); outline-offset: 1px; }
+
+/* cabeçalho e barra do editor */
+.topo, .vista.editor .cab-editor { background: #19191c; }
+.vista.editor .cab-editor { padding: 6px 12px; }
+button { transition: background-color 90ms, border-color 90ms, color 90ms; }
+button.primario { background: var(--acento); border-color: var(--acento); }
+button.primario:hover:not(:disabled) { background: var(--acento-2); border-color: var(--acento-2); }
+
+/* painéis: cantos e abas com sublinhado na cor de destaque */
+.dock-raiz { padding: 4px; gap: 0; background: #0b0b0c; }
+.dock-divisor { background: #0b0b0c; }
+.dock-grupo { border-radius: 6px; background: var(--painel); box-shadow: inset 0 0 0 1px #24242a; }
+.dock-abas { height: 32px; background: #19191c; border-bottom: 1px solid #0b0b0c; }
+.dock-aba { font-size: 12px; letter-spacing: 0.01em; }
+.dock-aba.ativo { color: #fff; }
+.dock-aba.ativo::after { left: 8px; right: 8px; bottom: 0; height: 2px; border-radius: 2px 2px 0 0; background: var(--acento-2); }
+
+/* barra da timeline: botões sem caixa, como no Premiere e no Resolve */
+.tl-barra { gap: 2px; padding: 4px 8px; background: #19191c; border-bottom: 1px solid #0b0b0c; }
+.tl-barra button { background: transparent; border-color: transparent; color: var(--fraco); border-radius: 4px; }
+.tl-barra button:hover:not(:disabled) { background: var(--painel-2); border-color: transparent; color: var(--texto); }
+.tl-barra button.ativo, .tl-ferramentas button.ativo { background: rgba(61, 123, 242, 0.18); color: var(--acento-2); border-color: transparent; }
+.tl-barra .tl-tocar { color: var(--texto); }
+.tl-barra select { background: var(--campo); border-color: var(--borda); }
+.tl-sep { width: 1px; height: 18px; margin: 0 6px; background: var(--borda); flex: none; }
+.tl-ferramentas { padding: 1px; border-radius: 5px; background: var(--campo); }
+.tl-ima.ativo { color: var(--acento-2); }
+
+/* timecode grande e legível */
+.tl-tempo { font: 600 13px/1 "Cascadia Mono", Consolas, monospace; letter-spacing: 0.02em; margin: 0 6px; }
+#tl-tempo, #hftl-tempo { color: var(--acento-2); }
+
+/* régua e cabeçalhos das faixas */
+.tl-regua-linha { background: #19191c; }
+.tl-cab { background: #1a1a1d; border-right-color: #0b0b0c; color: var(--fraco); }
+.tl-linha:nth-child(even) .tl-cab { background: #1c1c20; }
+.tl-codigo { background: #335fb0; border-radius: 3px; }
+.tipo-audio .tl-codigo { background: var(--audio); }
+
+/* clipes: tons mais sóbrios, canto leve e brilho no topo para separar clipes vizinhos */
+.tl-item { border-radius: 3px; border-color: rgba(255, 255, 255, 0.1); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08); }
+.item-video { background: #2f5680; }
+.item-imagem { background: #45558f; }
+.item-texto { background: #8a2f4f; }
+.item-legenda { background: #5b4590; }
+.item-bloco { background: #7d2e55; }
+.item-audio { background: #256b52; }
+
+/* agulha vermelha, como no Resolve: não some no meio dos clipes azuis */
+.tl-cursor { background: #ff4d4d; }
+.tl-cursor::before { border-top-color: #ff4d4d; }
+
+/* prévia: fundo preto puro e aviso discreto */
+.painel-previa { background: #0e0e10; }
+.painel-previa .player { background: #000; }
+
+/* Por cima da prévia: zonas seguras do Reels/TikTok e o selo PROXY (fora da composição, não vai para o render). */
+#previa-sobre { position: absolute; pointer-events: none; z-index: 3; }
+#previa-sobre[hidden], #previa-sobre [hidden] { display: none; }
+.ps-zonas { position: absolute; inset: 0; }
+.ps-z { position: absolute; background: rgba(255, 70, 70, 0.18); outline: 1px dashed rgba(255, 110, 110, 0.75); outline-offset: -1px; display: flex; align-items: center; justify-content: center; }
+.ps-z span { font: 600 10px/1.2 "Segoe UI", sans-serif; color: rgba(255, 220, 220, 0.9); text-shadow: 0 1px 2px #000; text-align: center; padding: 2px; }
+.ps-topo { left: 0; right: 0; top: 0; height: var(--topo); }
+.ps-base { left: 0; right: 0; bottom: 0; height: var(--base); }
+.ps-direita { right: 0; width: var(--direita); top: var(--direita-de); bottom: var(--base); }
+.ps-direita span { writing-mode: vertical-rl; }
+.ps-proxy { position: absolute; top: 6px; left: 6px; font: 700 9px/1 Consolas, monospace; letter-spacing: 0.08em; color: #ffd166; background: rgba(0, 0, 0, 0.6); border: 1px solid rgba(255, 209, 102, 0.6); border-radius: 3px; padding: 3px 5px; pointer-events: auto; cursor: help; }
+#tl-zonas.ativo { color: var(--acento, #5b93f6); }
+
+/* Colar atributos */
+.dlg-atributos { min-width: 380px; }
+.ca-origem { color: var(--texto-2, #a0a0a8); font-size: 12px; margin: 0 0 10px; }
+.ca-grupos { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; }
+.ca-grupos label { display: flex; flex-direction: row; align-items: center; justify-content: flex-start; gap: 8px; cursor: pointer; text-align: left; margin: 0; }
+.ca-grupos input[type="checkbox"] { width: 14px; height: 14px; padding: 0; flex: none; margin: 0; accent-color: var(--acento); }
+.ca-grupos label { color: var(--texto); }
+
+/* Mídia offline e cache */
+.tl-item.offline { background: repeating-linear-gradient(45deg, #5a1d1d 0 6px, #3d1414 6px 12px) !important; outline: 1px solid #ff5c5c; }
+.material.offline { outline: 1px solid #ff5c5c; }
+.material.offline .material-info { color: #ff8080; }
+.material-religar { position: absolute; left: 4px; top: 4px; font-size: 11px; padding: 2px 6px; background: #b33; color: #fff; border: none; border-radius: 4px; }
+.cfg-cache { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12px; color: var(--fraco); }
+
+/* Edição pelo texto (janela de transcrição, sem modal: a timeline segue usável) */
+#dlg-transcricao[open]:not(:modal) { position: fixed; inset: 70px 16px auto auto; margin: 0; z-index: 50; max-height: calc(100vh - 100px); width: min(560px, 46vw); box-shadow: 0 12px 40px rgba(0, 0, 0, 0.55); }
+.tt-edicao { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 6px 0; }
+.tt-dica { flex: 1; font-size: 11px; color: var(--fraco); min-width: 180px; }
+.tt-palavra { cursor: text; border-radius: 3px; user-select: none; }
+.tt-palavra:hover { background: rgba(255, 255, 255, 0.08); }
+.tt-palavra.sel { background: rgba(91, 147, 246, 0.45); }
+.tt-palavra.sug { text-decoration: line-through; text-decoration-color: #ff6b6b; text-decoration-thickness: 2px; color: #ff9d9d; }
+.tt-palavra.atual { outline: 1px solid #ffd166; }
+.tt-tempo { cursor: pointer; }
+.tt-sugestoes { display: flex; flex-direction: column; gap: 4px; max-height: 170px; overflow: auto; padding: 8px; margin-bottom: 6px; border: 1px solid var(--borda); border-radius: 6px; font-size: 12px; }
+.tt-sugestoes label { display: flex; flex-direction: row; align-items: center; gap: 6px; color: var(--texto); }
+.tt-sugestoes input[type="checkbox"] { width: 14px; height: 14px; padding: 0; margin: 0; flex: none; }
+.tt-sugestoes a { color: #7fb0ff; cursor: pointer; font-family: Consolas, monospace; }
+.tt-sugestoes button { align-self: flex-end; margin-top: 4px; }
+
+/* Linha de volume nos clipes de áudio */
+.tl-volume { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; z-index: 2; }
+.tl-volume-linha { fill: none; stroke: #ffd166; stroke-width: 2; filter: drop-shadow(0 0 1px #000); }
+.tl-volume-pega { fill: none; stroke: transparent; stroke-width: 9; pointer-events: stroke; cursor: ns-resize; }
+.tl-volume-kf { fill: #ffd166; stroke: #3a2a00; stroke-width: 1; pointer-events: all; cursor: move; }
+.tl-item:not(.selecionado) .tl-volume-linha { opacity: 0.75; }
+
+/* Pedido só para um trecho */
+.chat-trecho { display: flex; align-items: center; gap: 6px; font-size: 11px; color: #ffd166; background: rgba(255, 209, 102, 0.1); border: 1px solid rgba(255, 209, 102, 0.4); border-radius: 5px; padding: 3px 4px 3px 8px; margin-bottom: 4px; }
+.chat-trecho span { flex: 1; }
+.chat-trecho button { padding: 0 6px; border: none; background: transparent; color: inherit; font-size: 14px; }
+.chat-trecho[hidden] { display: none; }
+
+/* Verificação antes de exportar */
+.exp-qa { border: 1px solid rgba(255, 209, 102, 0.45); background: rgba(255, 209, 102, 0.08); border-radius: 6px; padding: 6px 8px; font-size: 12px; max-height: 150px; overflow: auto; }
+.exp-qa-titulo { color: #ffd166; font-weight: 600; margin-bottom: 4px; }
+.exp-qa ul { margin: 0; padding: 0; list-style: none; }
+.exp-qa li { padding: 2px 4px; border-radius: 4px; cursor: pointer; }
+.exp-qa li:hover { background: rgba(255, 255, 255, 0.08); }
+.exp-qa li.qa-preto, .exp-qa li.qa-offline { color: #ff8a80; }
+
+.exp-motor-aviso { font-size: 11px; color: #ffd166; margin: -2px 0 4px; line-height: 1.35; }
+.exp-motor-aviso[hidden] { display: none; }
+
+.ca-fonte { display: flex; align-items: center; gap: 8px; font-size: 12px; margin-bottom: 6px; }
+.ca-fonte select { flex: 1; }
+
+/* ---------- Compacto (dez/2026): rótulo e valor lado a lado, menos ar entre linhas ---------- */
+/* Propriedades: a coluna do nome tem largura fixa e o valor vem logo depois dela, em vez de ir para a borda direita. */
+.pr-cabecalho { padding: 0 0 6px; margin-bottom: 2px; }
+.pr-grupo > summary { padding: 5px 2px; }
+.pr-corpo { padding: 0 2px 6px 8px; }
+.pr-linha { grid-template-columns: 16px 112px auto auto 16px; justify-content: start; column-gap: 6px; min-height: 22px; border-radius: 3px; }
+.pr-valores { justify-content: flex-start; gap: 8px; }
+.pr-corpo > label { grid-template-columns: 112px minmax(0, 180px) auto; justify-content: start; padding-left: 22px; margin-top: 2px; min-height: 24px; }
+.pr-corpo > label > textarea, .pr-corpo > label > select[multiple] { grid-column: 2 / -1; }
+.pr-corpo > label > select, .pr-corpo > label > input:not([type='checkbox']):not([type='color']) { padding: 2px 6px; height: 24px; margin-top: 0; }
+.pr-corpo > label > input[type='color'] { height: 22px; width: 44px; }
+
+/* Geral: botões, campos e títulos um pouco mais justos. */
+button { padding: 6px 12px; }
+button.icone { padding: 4px 8px; }
+input, textarea, select { padding: 6px 8px; }
+h3 { margin: 16px 0 6px; }
+.sub { margin: 0 0 12px; }
+.inspetor label { margin-top: 6px; }
+.inspetor button { margin-top: 8px; padding: 5px; }

@@ -18,6 +18,16 @@ export function kbpsDe({ codec, qualidade, largura, altura, fps }) {
 }
 
 // Argumentos de vídeo do ffmpeg. encoderId: 'nvenc' ou 'amf' para a placa de vídeo; sem ele, CPU.
+// Etiqueta de cor Rec.709 (faixa limitada) DENTRO do vídeo, não só no contêiner: o codificador da placa (AMF) não a
+// grava, e o Windows, o celular e a recodificação das redes leem a de dentro; sem ela podem supor outra matriz e o vídeo
+// aparece com as cores levemente deslocadas da prévia. O filtro só reescreve o cabeçalho (sem recodificar).
+export function etiquetaDeCor(codec) {
+  const vui = 'colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1:video_full_range_flag=0';
+  if (codec === 'hevc') return ['-bsf:v', `hevc_metadata=${vui}`];
+  if (codec === 'h264') return ['-bsf:v', `h264_metadata=${vui}`];
+  return [];
+}
+
 export function argsVideo({ codec, encoderId, kbps }) {
   if (codec === 'prores') return ['-c:v', 'prores_ks', '-profile:v', '3', '-pix_fmt', 'yuv422p10le'];
   const taxa = ['-b:v', `${kbps}k`, '-maxrate', `${Math.round(kbps * 1.5)}k`, '-bufsize', `${kbps * 2}k`];
@@ -34,6 +44,7 @@ export function argsVideo({ codec, encoderId, kbps }) {
     // Sem as marcas, reprodutores podem chutar outro espaço de cor. hvc1: Apple e redes sociais só aceitam HEVC assim.
     '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709',
     ...(hevc ? ['-tag:v', 'hvc1'] : []),
+    ...etiquetaDeCor(codec === 'prores' ? null : hevc ? 'hevc' : 'h264'),
   ];
 }
 

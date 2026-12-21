@@ -2,15 +2,17 @@
 // o mesmo que o Claude edita e que o render lê.
 
 const TL = (() => {
-  const LARGURA_CAB = 120;
+  const LARGURA_CAB = 150; // igual a .tl-cab e .tl-canto no CSS
   // Como no Filmcraft e no CapCut: faixas de vídeo (V1 embaixo, as de cima cobrem as de baixo) e de áudio (A1, A2…).
   // Qualquer item visual cabe em qualquer faixa de vídeo. sobreposicao e legenda são tipos antigos, tratados como vídeo.
   // ajuste: camada de ajuste, sem arquivo; os efeitos dela valem para tudo o que está nas faixas de vídeo abaixo.
-  const VISUAIS = ['video', 'imagem', 'texto', 'bloco', 'legenda', 'ajuste'];
+  // aninhada: sequência aninhada, com as próprias faixas dentro (Aninhar, como no Premiere).
+  const VISUAIS = ['video', 'imagem', 'texto', 'bloco', 'legenda', 'ajuste', 'aninhada'];
   const ACEITA = { video: VISUAIS, sobreposicao: VISUAIS, legenda: VISUAIS, audio: ['audio'] };
   const ehAudio = (tr) => tr.tipo === 'audio';
   // Faixa com vídeo ou imagem mostra miniaturas: fica mais alta que as de texto e legenda.
-  const alturaPadrao = (tr) => (ehAudio(tr) ? 44 : tr.itens.some((i) => i.tipo === 'video' || i.tipo === 'imagem') ? 54 : tr.itens.length ? 36 : 40);
+  // Faixas mais baixas que antes (44/54/36/40): cabe mais faixa na tela sem rolar. Quem arrastou a altura mantém a sua.
+  const alturaPadrao = (tr) => (ehAudio(tr) ? 36 : tr.itens.some((i) => i.tipo === 'video' || i.tipo === 'imagem') ? 44 : tr.itens.length ? 28 : 30);
   // "altura" na faixa é só da tela: o usuário muda arrastando a borda de baixo do cabeçalho.
   const ALTURA_MIN = 22;
   const ALTURA_MAX = 200;
@@ -33,7 +35,7 @@ const TL = (() => {
   const EXT_ROTEIRO = /\.(pdf|docx|odt|txt|md|rtf)$/i;
   const FORMATOS = { '9:16': [1080, 1920], '16:9': [1920, 1080], '1:1': [1080, 1080], '4:5': [1080, 1350] };
   const ICONES = { video: '🎬', imagem: '🖼', audio: '🎵' };
-  const ANIMAVEIS = new Set(['x', 'y', 'escala', 'rotacao', 'opacidade', 'efeitos.cor.exposicao', 'efeitos.cor.contraste', 'efeitos.cor.saturacao', 'efeitos.cor.temperatura', 'efeitos.cor.matiz', 'efeitos.cor.destaques', 'efeitos.cor.sombras', 'efeitos.cor.brancos', 'efeitos.cor.pretos', 'efeitos.cor.vibracao', 'efeitos.desfoque.raio', 'efeitos.corte.esquerda', 'efeitos.corte.cima', 'efeitos.corte.direita', 'efeitos.corte.baixo', 'efeitos.vinheta.quantidade']);
+  const ANIMAVEIS = new Set(['x', 'y', 'escala', 'rotacao', 'opacidade', 'efeitos.cor.exposicao', 'efeitos.cor.contraste', 'efeitos.cor.saturacao', 'efeitos.cor.temperatura', 'efeitos.cor.matiz', 'efeitos.cor.destaques', 'efeitos.cor.sombras', 'efeitos.cor.brancos', 'efeitos.cor.pretos', 'efeitos.cor.vibracao', 'efeitos.desfoque.raio', 'efeitos.corte.esquerda', 'efeitos.corte.cima', 'efeitos.corte.direita', 'efeitos.corte.baixo', 'efeitos.vinheta.quantidade', 'volume']);
 
   const s = {
     id: null,
@@ -177,7 +179,7 @@ const TL = (() => {
     clearTimeout(s.timerSalvar);
     s.timerSalvar = null;
     try {
-      await api.salvarTimeline({ id: s.id, timeline: s.t });
+      await api.salvarTimeline({ id: s.id, timeline: raiz() });
       avisar('');
     } catch (e) {
       avisar('Não salvou: ' + e.message.split('\n').at(-1));
@@ -196,14 +198,139 @@ const TL = (() => {
   }
 
   function guardarEstado() {
-    empilharDesfazer(JSON.stringify(s.t));
+    empilharDesfazer(foto());
+  }
+
+  // ---------- sequência aninhada aberta (como a aba de sequência do Premiere) ----------
+  // s.raiz é a timeline inteira e s.pilha os ids das aninhadas abertas, de fora para dentro. Dentro de uma, s.t é uma
+  // vista: as faixas e os marcadores são os da aninhada (mexer nelas mexe dentro dela) e o resto (formato, fontes,
+  // fundo) é o da timeline inteira. Gravar e desfazer usam sempre a timeline inteira.
+  const raiz = () => s.raiz ?? s.t;
+
+  function vistaDe(r, pilha) {
+    let trilhas = r.trilhas;
+    let n = null;
+    for (const id of pilha) {
+      n = trilhas.flatMap((tr) => tr.itens).find((i) => i.id === id && i.tipo === 'aninhada');
+      if (!n) return null;
+      trilhas = n.trilhas ??= [];
+    }
+    if (!n) return r;
+    const v = {};
+    for (const k of new Set([...Object.keys(r), 'fontes', 'fundo'])) {
+      if (k === 'trilhas' || k === 'marcadores') continue;
+      Object.defineProperty(v, k, { get: () => r[k], set: (x) => (r[k] = x), enumerable: true, configurable: true });
+    }
+    Object.defineProperty(v, 'trilhas', { get: () => n.trilhas, set: (x) => (n.trilhas = x), enumerable: true });
+    Object.defineProperty(v, 'marcadores', { get: () => n.marcadores, set: (x) => (n.marcadores = x), enumerable: true });
+    return v;
+  }
+
+  // O estado para desfazer: a timeline inteira e o que estava aberto.
+  const foto = () => (s.pilha?.length ? JSON.stringify({ __raiz: s.raiz, __pilha: s.pilha, __tempos: s.temposPilha }) : JSON.stringify(s.t));
+
+  // Põe a timeline inteira de volta, tentando manter aberta a mesma aninhada (se ela ainda existir).
+  function usarRaiz(r, pilha = s.pilha ?? [], tempos = s.temposPilha ?? []) {
+    const v = pilha.length ? vistaDe(r, pilha) : null;
+    if (v) {
+      s.raiz = r;
+      s.pilha = [...pilha];
+      s.temposPilha = [...tempos];
+      s.t = v;
+    } else {
+      s.raiz = null;
+      s.pilha = [];
+      s.temposPilha = [];
+      s.t = r;
+    }
+  }
+
+  function restaurarFoto(texto) {
+    const o = JSON.parse(texto);
+    if (o.__raiz) usarRaiz(o.__raiz, o.__pilha, o.__tempos);
+    else usarRaiz(o, []);
+  }
+
+  // Clique duplo numa aninhada abre ela no lugar da timeline; o cursor vai para o mesmo ponto lá dentro.
+  function abrirAninhada(n) {
+    if (n?.tipo !== 'aninhada') return;
+    const tempoFora = s.tempo;
+    const dentro = Math.max(0, Math.min(n.duracao, s.tempo - n.inicio)) + (n.corteInicio ?? 0);
+    const r = raiz();
+    const pilha = [...(s.pilha ?? []), n.id];
+    if (!vistaDe(r, pilha)) return;
+    usarRaiz(r, pilha, [...(s.temposPilha ?? []), tempoFora]);
+    s.sel = null;
+    s.selecao = new Set();
+    atualizarPrevia();
+    desenhar();
+    irPara(dentro);
+    ajustarNaTela();
+  }
+
+  // Volta para o nível pedido (0 = a timeline inteira), com o cursor onde estava ao entrar.
+  function sairDaAninhada(nivel = (s.pilha?.length ?? 1) - 1) {
+    if (!s.pilha?.length || nivel >= s.pilha.length) return;
+    const tempo = s.temposPilha[nivel];
+    usarRaiz(raiz(), s.pilha.slice(0, nivel), s.temposPilha.slice(0, nivel));
+    s.sel = null;
+    s.selecao = new Set();
+    atualizarPrevia();
+    desenhar();
+    irPara(tempo ?? 0);
+  }
+
+  // Abas de sequência no topo da barra da timeline: a timeline inteira e cada aninhada aberta (× fecha a última).
+  function desenharAbasAninhadas() {
+    let barra = qs('#tl-aninhadas');
+    if (!barra) {
+      barra = document.createElement('div');
+      barra.id = 'tl-aninhadas';
+      barra.className = 'tl-aninhadas';
+      qs('.tl-barra').before(barra);
+    }
+    const pilha = s.pilha ?? [];
+    barra.hidden = !pilha.length;
+    barra.innerHTML = '';
+    if (!pilha.length) return;
+    const nomes = [s.nome ?? 'Timeline'];
+    let trilhas = s.raiz.trilhas;
+    for (const id of pilha) {
+      const n = trilhas.flatMap((tr) => tr.itens).find((i) => i.id === id);
+      nomes.push(`⧉ ${n?.nome ?? 'Sequência aninhada'}`);
+      trilhas = n?.trilhas ?? [];
+    }
+    nomes.forEach((nome, k) => {
+      const b = document.createElement('button');
+      b.className = 'tl-aninhada-aba' + (k === nomes.length - 1 ? ' ativo' : '');
+      b.textContent = nome;
+      b.title = k === nomes.length - 1 ? 'Editando esta sequência aninhada' : 'Voltar para esta sequência';
+      if (k < nomes.length - 1) b.onclick = () => sairDaAninhada(k);
+      barra.append(b);
+      if (k < nomes.length - 1) {
+        const seta = document.createElement('span');
+        seta.className = 'tl-aninhada-seta';
+        seta.textContent = '›';
+        barra.append(seta);
+      }
+    });
+    const fechar = document.createElement('button');
+    fechar.className = 'tl-aninhada-fechar';
+    fechar.textContent = '×';
+    fechar.title = 'Fechar a sequência aninhada (volta um nível)';
+    fechar.onclick = () => sairDaAninhada();
+    barra.append(fechar);
   }
 
   // Toda edição passa por aqui: guarda o estado anterior, aplica, atualiza a tela e a prévia, grava.
+  // Ação que não mudou nada (alinhar o que já está alinhado, colar fora de lugar) não entra no desfazer, não grava e não
+  // refaz a prévia: só redesenha, pela seleção que pode ter mudado.
   function alterar(fn) {
     if (s.bloqueada) return;
-    guardarEstado();
+    const antes = foto();
     fn();
+    if (foto() === antes) return desenhar();
+    empilharDesfazer(antes);
     aposAlterar();
   }
 
@@ -232,8 +359,8 @@ const TL = (() => {
 
   function trocarEstado(de, para) {
     if (s.bloqueada || !de.length) return;
-    para.push(JSON.stringify(s.t));
-    s.t = JSON.parse(de.pop());
+    para.push(foto());
+    restaurarFoto(de.pop());
     if (!itemSel()) s.sel = null;
     aposAlterar();
   }
@@ -273,45 +400,113 @@ const TL = (() => {
 
   // Só remonta o player se o código da composição mudou; dados novos entram sem interromper.
   async function montarPrevia() {
+    const idAberto = s.id;
     let info;
+    let pacote;
     try {
-      info = await api.previaTimeline(s.id);
+      info = await api.previaTimeline(idAberto);
+      if (s.id !== idAberto) return;
+      if (s.previa && s.versaoPrevia === info.versao) {
+        atualizarPrevia();
+        return;
+      }
+      pacote = await carregarPacote(info);
     } catch (e) {
+      if (s.id !== idAberto) return;
+      // A prévia que ficou na tela é de outra timeline: não pode passar por esta.
+      if (!s.previa) {
+        desmontarPrevia();
+        qs('#previa-host').innerHTML = '';
+      }
       avisar('A prévia não compilou: ' + e.message.split('\n')[0]);
       return;
     }
-    if (s.previa && s.versaoPrevia === info.versao) {
-      atualizarPrevia();
-      return;
-    }
-    desmontarPrevia();
-    s.versaoPrevia = info.versao;
-    const host = qs('#previa-host');
-    host.innerHTML = '';
-    const idAberto = s.id;
-    const pacote = await carregarPacote(info);
     if (s.id !== idAberto) return;
+    guardarPreviaNaTela();
+    s.versaoPrevia = info.versao;
     s.proxies = Object.fromEntries(Object.entries(info.proxies).map(([a, c]) => [a, c && urlArquivo(c)]));
+    for (const [a, m] of Object.entries(s.midia)) if (m.proxy && !s.proxies[a]) s.proxies[a] = urlArquivo(m.proxy);
     s.pastaAssets = info.assets;
     desenharMateriais();
+    const host = qs('#previa-host');
     const raiz = document.createElement('div');
     raiz.className = 'previa-raiz';
-    host.append(raiz);
-    s.previa = pacote.montar(raiz, {
+    // Com outra prévia na tela, a nova carrega invisível por baixo e só aparece quando já tem imagem.
+    // Vai antes no HTML para a caixa de transformar medir a nova.
+    if (s.previaAntiga) {
+      raiz.style.cssText = 'position:absolute;inset:0;opacity:0';
+      host.prepend(raiz);
+    } else host.replaceChildren(raiz);
+    const nova = pacote.montar(raiz, {
       timeline: clonar(s.t),
       baseAssets: urlArquivo(info.assets) + '/',
       proxies: s.proxies,
       frameInicial: Math.round(s.tempo * fps()),
       aoQuadro: (f) => {
+        if (s.previa !== nova) return;
         s.tempo = f / fps();
         desenharCursor();
+        atualizarSeloProxy();
+        marcarPalavraAtual();
       },
       aoTocar: (t) => {
+        if (s.previa !== nova) return;
+        if (s.tocando !== t) api.previaTocando?.(t);
         s.tocando = t;
         agendarCaixa();
         qs('#tl-tocar').textContent = t ? '❚❚' : '▶';
       },
     });
+    nova.el = raiz;
+    s.previa = nova;
+    if (s.previaAntiga) revelarQuandoTiverImagem(nova);
+    let tentativas = 0;
+    const quandoTiverQuadro = () => {
+      if (s.previa !== nova || tentativas++ > 600) return;
+      if (raiz.querySelector('[data-comp-raiz]')) posicionarSobre();
+      else requestAnimationFrame(quandoTiverQuadro);
+    };
+    requestAnimationFrame(quandoTiverQuadro);
+  }
+
+  // A prévia que está na tela passa a ser a "antiga", parada, até a próxima ter imagem. Enquanto há uma antiga,
+  // s.previa é a que ainda está invisível: numa segunda troca antes disso, ela é descartada.
+  function guardarPreviaNaTela() {
+    if (!s.previa) return;
+    if (s.previaAntiga) {
+      s.previa.desmontar();
+      s.previa.el.remove();
+    } else {
+      s.previa.ref.current?.pausar();
+      s.previaAntiga = s.previa;
+    }
+    s.previa = null;
+    s.versaoPrevia = null;
+  }
+
+  const ESPERA_IMAGEM_MS = 1500; // um arquivo que não carrega não pode segurar a prévia antiga para sempre
+
+  function revelarQuandoTiverImagem(nova) {
+    const limite = performance.now() + ESPERA_IMAGEM_MS;
+    let prontos = 0;
+    const conferir = () => {
+      if (s.previa !== nova) return;
+      const pronta = nova.el.querySelector('[data-comp-raiz]')
+        && [...nova.el.querySelectorAll('video')].every((v) => v.error || (v.readyState >= 2 && !v.seeking))
+        && [...nova.el.querySelectorAll('img')].every((i) => i.complete);
+      prontos = pronta ? prontos + 1 : 0;
+      // Dois quadros seguidos prontos: o primeiro ainda pode não ter sido pintado.
+      if (prontos < 2 && performance.now() < limite) {
+        requestAnimationFrame(conferir);
+        return;
+      }
+      s.previaAntiga?.desmontar();
+      s.previaAntiga?.el.remove();
+      s.previaAntiga = null;
+      nova.el.style.cssText = '';
+      agendarCaixa();
+    };
+    requestAnimationFrame(conferir);
   }
 
   // ---------- caixa de transformar na prévia (como o Monitor de programa do Premiere) ----------
@@ -416,7 +611,70 @@ const TL = (() => {
     return camada;
   }
 
+  // ---------- por cima da prévia: zonas seguras do Reels/TikTok e o selo PROXY ----------
+  // Fica no painel, fora da composição: nunca entra no render. Medidas em fração do quadro 9:16 (1080x1920):
+  // topo 250 px (barra do app), rodapé 340 px (perfil, legenda do post e música), faixa direita de 150 px
+  // dos 45% para baixo (curtir, comentar, compartilhar). shortcut: valores médios de Reels e TikTok; se um app mudar a interface, ajuste aqui.
+  const ZONAS = { topo: 250 / 1920, base: 340 / 1920, direita: 150 / 1080, direitaDe: 0.45 };
+  let zonasLigadas = localStorage.getItem('movai.zonas') === '1';
+
+  function elSobre() {
+    let el = qs('#previa-sobre');
+    if (el) return el;
+    el = document.createElement('div');
+    el.id = 'previa-sobre';
+    el.innerHTML = `<div class="ps-zonas">
+        <div class="ps-z ps-topo"><span>Barra do app</span></div>
+        <div class="ps-z ps-direita"><span>Botões</span></div>
+        <div class="ps-z ps-base"><span>Perfil e legenda do post</span></div>
+      </div><div class="ps-proxy" title="A prévia deste trecho usa a cópia leve do vídeo. A exportação usa sempre o original.">PROXY</div>`;
+    qs('#previa-host').parentElement.append(el);
+    new ResizeObserver(() => posicionarSobre()).observe(qs('#previa-host'));
+    return el;
+  }
+
+  function posicionarSobre() {
+    const el = elSobre();
+    const host = qs('#previa-host');
+    const raiz = host.querySelector('[data-comp-raiz]');
+    const vertical = s.t && s.t.altura > s.t.largura;
+    qs('#tl-zonas')?.classList.toggle('ativo', zonasLigadas);
+    if (!raiz || host.hidden || !s.t) {
+      el.hidden = true;
+      return;
+    }
+    const r = raiz.getBoundingClientRect();
+    const p = host.parentElement.getBoundingClientRect();
+    el.hidden = false;
+    Object.assign(el.style, { left: r.left - p.left + 'px', top: r.top - p.top + 'px', width: r.width + 'px', height: r.height + 'px' });
+    const z = el.querySelector('.ps-zonas');
+    z.hidden = !(zonasLigadas && vertical);
+    z.style.setProperty('--topo', ZONAS.topo * 100 + '%');
+    z.style.setProperty('--base', ZONAS.base * 100 + '%');
+    z.style.setProperty('--direita', ZONAS.direita * 100 + '%');
+    z.style.setProperty('--direita-de', ZONAS.direitaDe * 100 + '%');
+    atualizarSeloProxy();
+  }
+
+  // PROXY quando algum vídeo visível no cursor está tocando pela cópia leve.
+  function atualizarSeloProxy() {
+    const selo = qs('#previa-sobre .ps-proxy');
+    if (!selo || !s.t) return;
+    const usa = s.t.trilhas.some((tr) => !ehAudio(tr) && !tr.oculta && tr.itens.some((i) =>
+      i.tipo === 'video' && !i.desativado && s.proxies?.[i.arquivo] && s.tempo >= i.inicio && s.tempo < i.inicio + i.duracao));
+    if (selo.hidden === !usa) return;
+    selo.hidden = !usa;
+  }
+
+  function alternarZonas() {
+    zonasLigadas = !zonasLigadas;
+    localStorage.setItem('movai.zonas', zonasLigadas ? '1' : '0');
+    if (zonasLigadas && s.t && s.t.altura <= s.t.largura) avisar('As zonas seguras são do formato 9:16; neste formato elas não aparecem.');
+    posicionarSobre();
+  }
+
   function desenharCaixa() {
+    posicionarSobre();
     const camada = elCaixa();
     const host = qs('#previa-host');
     const item = s.selecao.size === 1 ? itemSel() : null;
@@ -531,6 +789,8 @@ const TL = (() => {
   function desmontarPrevia() {
     s.previa?.desmontar();
     s.previa = null;
+    s.previaAntiga?.desmontar();
+    s.previaAntiga = null;
   }
 
   // O cursor anda na hora; o player busca no máximo uma vez por quadro, sempre a posição mais recente.
@@ -572,6 +832,7 @@ const TL = (() => {
 
   function desenhar() {
     if (!s.t) return;
+    desenharAbasAninhadas();
     normalizarSelecao();
     const larguraConteudo = LARGURA_CAB + duracaoTotal() * s.pps + 400;
     const conteudo = qs('#tl-conteudo');
@@ -594,6 +855,7 @@ const TL = (() => {
     obsMiniaturas.disconnect();
     box.innerHTML = '';
     for (const trilha of ordemNaTela()) box.append(desenharTrilha(trilha));
+    pintarTirasVisiveis(box);
     desenharCursor();
     desenharInspetor();
     qs('#tl-desfazer').disabled = !s.desfazer.length || s.bloqueada;
@@ -656,35 +918,80 @@ const TL = (() => {
     return { faixas, total: Math.max(1, fins.length) };
   }
 
+  // Liga ou desliga uma chave da faixa (bloqueada, oculta, muda, solo, semAlvo); com Shift, em todas do mesmo tipo.
+  function alternarFaixas(trilha, prop, todas) {
+    const novo = !trilha[prop];
+    const alvos = todas ? s.t.trilhas.filter((tr) => ehAudio(tr) === ehAudio(trilha)) : [trilha];
+    alterar(() => {
+      for (const tr of alvos) {
+        if (novo) tr[prop] = true;
+        else delete tr[prop];
+      }
+    });
+  }
+
+  function renomearFaixa(trilha, el) {
+    if (s.bloqueada) return;
+    const campo = document.createElement('input');
+    campo.className = 'tl-nome-campo';
+    campo.value = el.textContent;
+    el.replaceWith(campo);
+    campo.focus();
+    campo.select();
+    let feito = false;
+    const sair = (gravar) => {
+      if (feito) return;
+      feito = true;
+      const v = campo.value.trim();
+      if (gravar && v !== el.textContent) alterar(() => (v ? (trilha.nome = v) : delete trilha.nome));
+      else desenhar();
+    };
+    campo.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') sair(true);
+      if (e.key === 'Escape') sair(false);
+    });
+    campo.addEventListener('blur', () => sair(true));
+  }
+
+  const travado = (i) => !!trilhaDe(i.id)?.bloqueada;
+
   function desenharTrilha(trilha) {
     const { faixas, total } = distribuirFaixas(trilha.itens);
     const alturaFaixa = alturaDe(trilha);
     const linha = document.createElement('div');
-    linha.className = `tl-linha tipo-${ehAudio(trilha) ? 'audio' : 'video'}`;
+    linha.className = `tl-linha tipo-${ehAudio(trilha) ? 'audio' : 'video'}` + (trilha.bloqueada ? ' travada' : '');
     linha.style.height = alturaFaixa * total + 'px';
 
+    // Como o cabeçalho de faixa do Premiere: destino (V1/A1), bloquear, saída (olho) no vídeo, M (mudo) e S (solo)
+    // no áudio, e o nome. Shift+clique num botão vale para todas as faixas do mesmo tipo.
     const cab = document.createElement('div');
     cab.className = 'tl-cab';
     const audio = ehAudio(trilha);
-    const codigo = document.createElement('span');
-    codigo.className = 'tl-codigo' + (audio ? ' audio' : '');
+    const tipoNome = audio ? 'áudio' : 'vídeo';
+    const codigo = document.createElement('button');
+    codigo.className = 'tl-codigo' + (audio ? ' audio' : '') + (trilha.semAlvo ? ' sem-alvo' : '');
     codigo.textContent = codigoDe(trilha);
+    codigo.title = `Faixa de destino: colar e as setas ↑ ↓ (pontos de edição) usam as faixas marcadas.\nShift+clique: todas as faixas de ${tipoNome}.`;
+    codigo.onclick = (e) => alternarFaixas(trilha, 'semAlvo', e.shiftKey);
+    const chave = (prop, ligado, desligado, dica) => {
+      const b = document.createElement('button');
+      b.className = 'tl-chave' + (trilha[prop] ? ' ligada' : '') + ` chave-${prop}`;
+      b.textContent = trilha[prop] ? ligado : desligado;
+      b.title = `${dica}\nShift+clique: todas as faixas de ${tipoNome}.`;
+      b.onclick = (e) => alternarFaixas(trilha, prop, e.shiftKey);
+      return b;
+    };
     const nome = document.createElement('span');
     nome.className = 'tl-nome';
     nome.textContent = trilha.nome ?? (audio ? 'Áudio ' : 'Vídeo ') + codigo.textContent.slice(1);
-    nome.title = nome.textContent;
-    const botao = document.createElement('button');
-    const desligada = audio ? trilha.muda : trilha.oculta;
-    botao.textContent = audio ? (desligada ? '🔇' : '🔊') : desligada ? '🚫' : '👁';
-    botao.title = audio ? 'Silenciar trilha' : 'Ocultar trilha';
-    botao.onclick = () =>
-      alterar(() => {
-        if (audio) trilha.muda = !trilha.muda;
-        else trilha.oculta = !trilha.oculta;
-      });
-    cab.append(codigo, nome, botao);
+    nome.title = `${nome.textContent} (clique duplo para renomear)`;
+    nome.addEventListener('dblclick', () => renomearFaixa(trilha, nome));
+    const chaves = audio
+      ? [chave('bloqueada', '🔒', '🔓', 'Bloquear a faixa: os clipes dela não são selecionados nem editados'), chave('muda', 'M', 'M', 'Silenciar a faixa (M)'), chave('solo', 'S', 'S', 'Solo: só as faixas em solo tocam (S)')]
+      : [chave('bloqueada', '🔒', '🔓', 'Bloquear a faixa: os clipes dela não são selecionados nem editados'), chave('oculta', '⊘', '👁', 'Mostrar ou esconder a faixa na prévia e no render')];
+    cab.append(codigo, ...chaves, nome);
     cab.addEventListener('contextmenu', (e) => menuDoCabecalho(e, trilha));
-    cab.title = 'Botão direito: nova faixa acima ou abaixo, excluir faixa';
     // A borda de baixo do cabeçalho muda a altura da faixa; clique duplo volta ao tamanho padrão.
     const borda = document.createElement('div');
     borda.className = 'tl-redim';
@@ -759,6 +1066,9 @@ const TL = (() => {
       pista.append(marca);
     }
     linha.append(cab, pista);
+    // Apagada na tela: vídeo escondido, áudio mudo ou fora do solo (outra faixa de áudio está em solo).
+    const algumSolo = s.t.trilhas.some((tr) => ehAudio(tr) && tr.solo);
+    const desligada = audio ? trilha.muda || (algumSolo && !trilha.solo) : trilha.oculta;
     linha.classList.toggle('desligada', !!desligada);
     return linha;
   }
@@ -766,6 +1076,7 @@ const TL = (() => {
   function rotuloItem(item) {
     if (item.tipo === 'bloco') return `✦ ${item.componente}`;
     if (item.tipo === 'ajuste') return '◐ Camada de ajuste';
+    if (item.tipo === 'aninhada') return `⧉ ${item.nome ?? 'Sequência aninhada'}`;
     if (item.texto != null) return item.texto;
     return item.arquivo ?? item.tipo;
   }
@@ -777,7 +1088,7 @@ const TL = (() => {
 
   function desenharItem(item, trilha) {
     const el = document.createElement('div');
-    el.className = `tl-item item-${item.tipo}` + (s.selecao.has(item.id) ? ' selecionado' : '') + (item.desativado ? ' desativado' : '');
+    el.className = `tl-item item-${item.tipo}` + (s.selecao.has(item.id) ? ' selecionado' : '') + (item.desativado ? ' desativado' : '') + (item.arquivo && s.midia[item.arquivo]?.offline ? ' offline' : '');
     el.dataset.id = item.id;
     posicionar(el, item);
     desenharMidia(el, item, alturaDe(trilha));
@@ -790,7 +1101,12 @@ const TL = (() => {
     dir.className = 'tl-alca dir';
     el.append(rotulo, esq, dir);
     for (const t of temposKeyframe(item)) el.append(desenharMarcaKf(item, t));
+    if (item.tipo === 'audio') el.append(linhaDeVolume(item, alturaDe(trilha)));
     el.addEventListener('pointerdown', (e) => iniciarArraste(e, item, trilha, e.target === esq ? 'esq' : e.target === dir ? 'dir' : 'mover'));
+    if (item.tipo === 'aninhada') {
+      el.addEventListener('dblclick', () => abrirAninhada(item));
+      el.title = 'Clique duplo para abrir e editar dentro';
+    }
     el.addEventListener('contextmenu', (e) => menuDoItem(e, item));
     return el;
   }
@@ -846,6 +1162,21 @@ const TL = (() => {
 
   // A miniatura de um arquivo ficou pronta: entra nos clipes dele e no cartão, sem redesenhar a timeline.
   // Redesenhar a cada arquivo também soltaria um clipe que o usuário estivesse arrastando.
+  // As miniaturas que já estão à vista são pintadas na hora: o observador só avisa depois de a tela ser pintada, e a
+  // cada redesenho (troca de timeline, por exemplo) a trilha piscava vazia.
+  function pintarTirasVisiveis(box) {
+    const area = qs('#tl-corpo').getBoundingClientRect();
+    const visiveis = [...box.querySelectorAll('.tl-item')].filter((el) => {
+      if (!el.pintarTira) return false;
+      const r = el.getBoundingClientRect();
+      return r.width && r.right > area.left - 600 && r.left < area.right + 600 && r.bottom > area.top && r.top < area.bottom;
+    });
+    for (const el of visiveis) {
+      obsMiniaturas.unobserve(el);
+      el.pintarTira();
+    }
+  }
+
   function pintarMidia(arquivo) {
     for (const tr of s.t.trilhas) {
       for (const item of tr.itens) {
@@ -865,6 +1196,9 @@ const TL = (() => {
   // ---------- keyframes ----------
   // { t (segundos desde o início do item), v, curva }. Mesma conta da composição em TimelineVideo.tsx.
 
+  // Os keyframes já ficam em ordem: só copia e ordena quando não estão (antes ordenava a cada leitura).
+  const emOrdem = (k) => (k.every((x, n) => !n || k[n - 1].t <= x.t) ? k : [...k].sort((a, b) => a.t - b.t));
+
   function bezierY(x1, y1, x2, y2, x) {
     let lo = 0;
     let hi = 1;
@@ -879,7 +1213,7 @@ const TL = (() => {
   }
 
   function valorEm(kfs, t) {
-    const k = [...kfs].sort((a, b) => a.t - b.t);
+    const k = emOrdem(kfs);
     if (t <= k[0].t) return k[0].v;
     if (t >= k.at(-1).t) return k.at(-1).v;
     const i = k.findIndex((x) => x.t > t);
@@ -917,6 +1251,122 @@ const TL = (() => {
     }
   }
 
+  // ---------- linha de volume no clipe de áudio, como a do Premiere ----------
+  // Arrastar a linha muda o volume (sem keyframes) ou move o trecho entre dois keyframes; Ctrl+clique cria keyframe;
+  // arrastar a bolinha move o keyframe; Alt+clique nela apaga. Um arraste é um Ctrl+Z.
+  const VOL_MARGEM = 4;
+  function linhaDeVolume(item, altura) {
+    const NS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(NS, 'svg');
+    svg.classList.add('tl-volume');
+    const w = Math.max(2, item.duracao * s.pps);
+    const h = altura;
+    svg.setAttribute('width', w);
+    svg.setAttribute('height', h);
+    const yDe = (v) => VOL_MARGEM + (1 - Math.max(0, Math.min(1, v))) * (h - 2 * VOL_MARGEM);
+    const vDe = (y) => Math.max(0, Math.min(1, 1 - (y - VOL_MARGEM) / (h - 2 * VOL_MARGEM)));
+    const kfs = () => item.keyframes?.volume ?? [];
+    const pontos = () => {
+      const k = [...kfs()].sort((a, b) => a.t - b.t);
+      if (!k.length) return [[0, item.volume ?? 1], [item.duracao, item.volume ?? 1]];
+      return [[0, k[0].v], ...k.map((x) => [x.t, x.v]), [item.duracao, k.at(-1).v]];
+    };
+    const desenharSvg = () => {
+      svg.replaceChildren();
+      const pts = pontos().map(([t, v]) => `${t * s.pps},${yDe(v)}`).join(' ');
+      for (const cls of ['tl-volume-pega', 'tl-volume-linha']) {
+        const l = document.createElementNS(NS, 'polyline');
+        l.setAttribute('points', pts);
+        l.setAttribute('class', cls);
+        svg.append(l);
+      }
+      kfs().forEach((k, n) => {
+        const c = document.createElementNS(NS, 'circle');
+        c.setAttribute('cx', k.t * s.pps);
+        c.setAttribute('cy', yDe(k.v));
+        c.setAttribute('r', 3.5);
+        c.setAttribute('class', 'tl-volume-kf');
+        c.dataset.n = n;
+        svg.append(c);
+      });
+      svg.querySelector('.tl-volume-pega')?.append(Object.assign(document.createElementNS(NS, 'title'), { textContent: `Volume ${Math.round((item.volume ?? 1) * 100)} %. Arraste para mudar; Ctrl+clique cria keyframe.` }));
+    };
+    desenharSvg();
+    svg.addEventListener('pointerdown', (e) => {
+      const alvo = e.target;
+      if (e.button !== 0 || !(alvo.classList.contains('tl-volume-pega') || alvo.classList.contains('tl-volume-kf'))) return;
+      e.stopPropagation();
+      e.preventDefault();
+      selecionar(item.id);
+      if (s.bloqueada) return;
+      const r = svg.getBoundingClientRect();
+      const tEm = (x) => Math.max(0, Math.min(item.duracao, (x - r.left) / s.pps));
+      const antes = foto();
+      let lista = kfs();
+      let mover;
+      if (alvo.classList.contains('tl-volume-kf')) {
+        const k = lista[Number(alvo.dataset.n)];
+        if (e.altKey) {
+          item.keyframes.volume = lista.filter((x) => x !== k);
+          if (!item.keyframes.volume.length) {
+            item.volume = k.v;
+            delete item.keyframes.volume;
+          }
+          empilharDesfazer(antes);
+          return aposAlterar();
+        }
+        mover = (ev) => {
+          k.t = arredondar(tEm(ev.clientX));
+          k.v = Math.round(vDe(ev.clientY - r.top) * 1000) / 1000;
+        };
+      } else if (e.ctrlKey) {
+        const t = arredondar(tEm(e.clientX));
+        const v = Math.round(vDe(e.clientY - r.top) * 1000) / 1000;
+        item.keyframes ??= {};
+        // O primeiro keyframe nasce com o volume que o clipe já tinha: a linha não pula.
+        if (!lista.length) item.volume ??= 1;
+        item.keyframes.volume = [...lista, { t, v, curva: 'linear' }].sort((a, b) => a.t - b.t);
+        empilharDesfazer(antes);
+        return aposAlterar();
+      } else if (!lista.length) {
+        const v0 = item.volume ?? 1;
+        const y0 = e.clientY;
+        mover = (ev) => {
+          item.volume = Math.round(Math.max(0, Math.min(1, v0 + (y0 - ev.clientY) / (h - 2 * VOL_MARGEM))) * 1000) / 1000;
+        };
+      } else {
+        // Entre dois keyframes: o trecho sobe e desce inteiro.
+        const t = tEm(e.clientX);
+        const ord = [...lista].sort((a, b) => a.t - b.t);
+        const par = [ord.filter((k) => k.t <= t).at(-1), ord.find((k) => k.t > t)].filter(Boolean);
+        const v0 = par.map((k) => k.v);
+        const y0 = e.clientY;
+        mover = (ev) => {
+          const d = (y0 - ev.clientY) / (h - 2 * VOL_MARGEM);
+          par.forEach((k, n) => (k.v = Math.round(Math.max(0, Math.min(1, v0[n] + d)) * 1000) / 1000));
+        };
+      }
+      svg.setPointerCapture(e.pointerId);
+      const dica = qs('#tl-aviso');
+      const aoMover = (ev) => {
+        mover(ev);
+        desenharSvg();
+        const v = item.keyframes?.volume?.length ? null : item.volume;
+        dica.textContent = v != null ? `Volume ${Math.round(v * 100)} %` : 'Volume animado';
+      };
+      const soltar = () => {
+        svg.removeEventListener('pointermove', aoMover);
+        svg.removeEventListener('pointerup', soltar);
+        if (foto() === antes) return;
+        empilharDesfazer(antes);
+        aposAlterar();
+      };
+      svg.addEventListener('pointermove', aoMover);
+      svg.addEventListener('pointerup', soltar);
+    });
+    return svg;
+  }
+
   function desenharMarcaKf(item, t) {
     const m = document.createElement('div');
     m.className = 'tl-kf';
@@ -929,7 +1379,7 @@ const TL = (() => {
       if (s.bloqueada) return;
       m.setPointerCapture(e.pointerId);
       const x0 = e.clientX;
-      const antes = JSON.stringify(s.t);
+      const antes = foto();
       const donos = Object.values(item.keyframes).flat().filter((k) => k.t === t);
       let atual = t;
       const mover = (ev) => {
@@ -1035,13 +1485,26 @@ const TL = (() => {
     atualizarCamposKf();
     const texto = formatarTempo(s.tempo);
     if (tempoEl.textContent !== texto) tempoEl.textContent = texto;
-    // Tocando, a timeline acompanha o cursor.
     agendarCaixa();
+    manterCursorAVista();
+  }
+
+  // O cursor não some da timeline, como no Premiere ("Rolagem de página"): tocando, quando ele chega na borda
+  // direita a timeline vira a página e ele volta para a esquerda; arrastando o cursor além da borda, ela rola junto;
+  // indo para um ponto fora da tela (setas, Home/End, marcadores), ela centraliza nele.
+  function manterCursorAVista() {
+    const corpo = qs('#tl-corpo');
+    if (!corpo || !corpo.clientWidth) return;
+    const x = LARGURA_CAB + s.tempo * s.pps;
+    const esq = corpo.scrollLeft + LARGURA_CAB;
+    const dir = corpo.scrollLeft + corpo.clientWidth;
+    const util = corpo.clientWidth - LARGURA_CAB;
     if (s.tocando) {
-      const corpo = qs('#tl-corpo');
-      const x = LARGURA_CAB + s.tempo * s.pps;
-      if (x > corpo.scrollLeft + corpo.clientWidth - 40) corpo.scrollLeft = x - LARGURA_CAB - 60;
-    }
+      if (x > dir - 16 || x < esq) corpo.scrollLeft = x - LARGURA_CAB - 16;
+    } else if (s.arrastandoCursor) {
+      if (x > dir - 16) corpo.scrollLeft = x - corpo.clientWidth + 40;
+      else if (x < esq + 4) corpo.scrollLeft = x - LARGURA_CAB - 40;
+    } else if (x > dir - 4 || x < esq) corpo.scrollLeft = x - LARGURA_CAB - util / 2;
   }
 
   function tempoDoEvento(e) {
@@ -1051,7 +1514,8 @@ const TL = (() => {
 
   // A seleção pode ter vários itens: s.sel é o principal (o do inspetor) e s.selecao guarda todos.
   function normalizarSelecao() {
-    const existentes = new Set(todosItens().map((i) => i.id));
+    // Itens de faixa bloqueada saem da seleção.
+    const existentes = new Set(todosItens().filter((i) => !travado(i)).map((i) => i.id));
     for (const id of [...s.selecao]) if (!existentes.has(id)) s.selecao.delete(id);
     if (s.sel && !existentes.has(s.sel)) s.sel = null;
     if (s.sel && !s.selecao.has(s.sel)) s.selecao = new Set([s.sel]);
@@ -1086,6 +1550,7 @@ const TL = (() => {
   }
 
   function selecionarVarios(ids) {
+    ids = [...ids].filter((id) => !trilhaDe(id)?.bloqueada);
     const chave = [...ids].sort().join('|');
     if (chave === [...s.selecao].sort().join('|')) return;
     s.selecao = new Set(ids);
@@ -1420,13 +1885,107 @@ const TL = (() => {
     return true;
   }
 
+  // Colar atributos (Ctrl+Alt+V): do primeiro item copiado para os selecionados; escolhe os grupos numa janelinha.
+  // A última escolha fica marcada da próxima vez.
+  // Estilos salvos (kits de cliente): um clipe-modelo com os grupos escolhidos, guardado no app (vale para todos os
+  // projetos). shortcut: a LUT do estilo é só o nome do arquivo; noutro projeto sem esse .cube a cor fica sem LUT
+  // até usar a mesma LUT pela biblioteca. Guardar a LUT junto se isso incomodar.
+  const estilosSalvos = () => JSON.parse(localStorage.getItem('movai.estilosSalvos') ?? '[]');
+  const gravarEstilos = (l) => {
+    localStorage.setItem('movai.estilosSalvos', JSON.stringify(l));
+    desenharEfeitos();
+  };
+
+  // Aplica um estilo salvo (a aba Efeitos lista em "Meus estilos") com os grupos guardados nele.
+  function aplicarEstilo(ids, nome) {
+    const e = estilosSalvos().find((x) => x.nome === nome);
+    const alvos = itensAlvo(ids);
+    if (!e || !alvos.length || s.bloqueada) return;
+    let n = 0;
+    alterar(() => {
+      n = globalThis.ColarAtributos.colarAtributos(e.item, alvos, e.ids);
+    });
+    avisar(n ? `Estilo "${nome}" aplicado em ${n} ${n === 1 ? 'clipe' : 'clipes'}.` : `O estilo "${nome}" não tem nada que sirva para ${alvos.length === 1 ? 'este clipe' : 'estes clipes'}.`);
+  }
+
+  function abrirColarAtributos() {
+    if (s.bloqueada) return;
+    const copiado = areaTransferencia?.itens[0]?.item;
+    const salvos = estilosSalvos();
+    if (!copiado && !salvos.length) return avisar('Copie um clipe (Ctrl+C) antes de colar os atributos dele.');
+    const alvos = todosItens().filter((i) => s.selecao.has(i.id) && i.id !== copiado?.id);
+    if (!alvos.length && !copiado) return avisar('Selecione os clipes que vão receber o estilo.');
+    const { gruposPossiveis, colarAtributos } = globalThis.ColarAtributos;
+    const dlg = qs('#dlg-atributos');
+    const fonte = qs('#ca-fonte');
+    fonte.replaceChildren(
+      ...(copiado ? [new Option(`Clipe copiado: ${rotuloItem(copiado)}`, '')] : []),
+      ...salvos.map((e, n) => new Option(`Estilo: ${e.nome}`, String(n))),
+    );
+    const origemAtual = () => (fonte.value === '' ? { item: copiado } : salvos[Number(fonte.value)]);
+    const pintar = () => {
+      const o = origemAtual();
+      const grupos = alvos.length ? gruposPossiveis(o.item, alvos) : gruposPossiveis(o.item, [o.item]);
+      const marcados = new Set(o.ids ?? JSON.parse(localStorage.getItem('movai.colarAtributos') ?? '["cor"]'));
+      qs('#ca-origem').textContent = alvos.length ? `Para ${alvos.length} ${alvos.length > 1 ? 'clipes selecionados' : 'clipe selecionado'}` : 'Nenhum clipe selecionado: dá para salvar o estilo, não colar.';
+      qs('#ca-grupos').replaceChildren(...grupos.map((g) => {
+        const l = document.createElement('label');
+        l.innerHTML = `<input type="checkbox" value="${g.id}"${marcados.has(g.id) ? ' checked' : ''}> `;
+        l.append(g.nome);
+        return l;
+      }));
+      if (alvos.length && !grupos.length) qs('#ca-origem').textContent = 'Os clipes selecionados não têm atributos em comum com esta origem.';
+      qs('#ca-salvar').hidden = fonte.value !== '';
+      qs('#ca-apagar').hidden = fonte.value === '';
+      qs('#ca-colar').disabled = !alvos.length || !grupos.length;
+    };
+    fonte.onchange = pintar;
+    pintar();
+    const marcadosAgora = () => [...dlg.querySelectorAll('#ca-grupos input:checked')].map((c) => c.value);
+    qs('#ca-salvar').onclick = async () => {
+      const ids = marcadosAgora();
+      if (!ids.length) return avisar('Marque os grupos que o estilo leva.');
+      const nome = await Dock.pedirNome('Nome do estilo (ex.: Qlux - cor e legenda)', '');
+      if (!nome) return;
+      const lista = estilosSalvos().filter((e) => e.nome !== nome);
+      lista.push({ nome, ids, item: clonar(copiado) });
+      gravarEstilos(lista);
+      dlg.close();
+      avisar(`Estilo "${nome}" salvo. Ele aparece em "Meus estilos" na aba Efeitos e em "De" no Colar atributos (Ctrl+Alt+V), em qualquer projeto.`);
+    };
+    qs('#ca-apagar').onclick = () => {
+      const e = origemAtual();
+      if (!confirm(`Apagar o estilo "${e.nome}"?`)) return;
+      gravarEstilos(estilosSalvos().filter((x) => x.nome !== e.nome));
+      dlg.close();
+    };
+    qs('#ca-cancelar').onclick = () => dlg.close();
+    qs('#ca-colar').onclick = () => {
+      const ids = marcadosAgora();
+      const o = origemAtual();
+      dlg.close();
+      if (!ids.length) return;
+      if (fonte.value === '') localStorage.setItem('movai.colarAtributos', JSON.stringify(ids));
+      let n = 0;
+      alterar(() => {
+        n = colarAtributos(o.item, alvos, ids);
+      });
+      avisar(`${o.nome ? `Estilo "${o.nome}" aplicado` : 'Atributos colados'} em ${n} ${n === 1 ? 'clipe' : 'clipes'}.`);
+    };
+    dlg.showModal();
+  }
+
   // Cola na mesma trilha de onde veio; se ela não existe aqui, na primeira do mesmo tipo que aceite o item.
+  // Como no Premiere: cola nas faixas de destino (as marcadas no cabeçalho), nunca numa bloqueada.
   function trilhaParaColar(c) {
-    const aceita = (tr) => ACEITA[tr.tipo].includes(c.item.tipo);
+    const pode = (tr) => ACEITA[tr.tipo].includes(c.item.tipo) && !tr.bloqueada;
+    const marcada = (tr) => pode(tr) && !tr.semAlvo;
     return (
-      s.t.trilhas.find((tr) => tr.id === c.trilhaId && aceita(tr)) ??
-      s.t.trilhas.find((tr) => tr.tipo === c.trilhaTipo && aceita(tr)) ??
-      s.t.trilhas.find(aceita)
+      s.t.trilhas.find((tr) => tr.id === c.trilhaId && marcada(tr)) ??
+      s.t.trilhas.find((tr) => tr.tipo === c.trilhaTipo && marcada(tr)) ??
+      s.t.trilhas.find(marcada) ??
+      s.t.trilhas.find((tr) => tr.id === c.trilhaId && pode(tr)) ??
+      s.t.trilhas.find(pode)
     );
   }
 
@@ -1487,7 +2046,12 @@ const TL = (() => {
   }
 
   // Quanto do arquivo ainda existe depois do corte, em segundos da timeline.
+  // Duração do que está dentro de uma sequência aninhada.
+  const duracaoDentro = (n) => Math.max(0, ...(n.trilhas ?? []).flatMap((tr) => tr.itens.map((i) => i.inicio + i.duracao)));
+  const comCorte = (i) => i.tipo === 'video' || i.tipo === 'audio' || i.tipo === 'aninhada';
+
   function limiteFonte(item) {
+    if (item.tipo === 'aninhada') return duracaoDentro(item) - (item.corteInicio ?? 0);
     const m = s.midia[item.arquivo];
     const dur = m?.duracao;
     if (!dur || (item.tipo !== 'video' && item.tipo !== 'audio')) return Infinity;
@@ -1506,13 +2070,13 @@ const TL = (() => {
   const prende = (x, min, max) => Math.max(min, Math.min(max, x));
   const umQuadro = () => 1 / fps();
   const sobraNoFim = (i) => (limiteFonte(i) === Infinity ? Infinity : limiteFonte(i) - i.duracao);
-  const sobraNoInicio = (i) => (i.tipo === 'video' || i.tipo === 'audio' ? (i.corteInicio ?? 0) / (i.velocidade ?? 1) : Infinity);
+  const sobraNoInicio = (i) => (comCorte(i) ? (i.corteInicio ?? 0) / (i.velocidade ?? 1) : Infinity);
 
   // Muda o começo do item mantendo o resto no lugar: é o que aparar à esquerda faz com arquivo e keyframes.
   function moverComeco(i, d) {
     i.inicio = arredondar(i.inicio + d);
     i.duracao = arredondar(i.duracao - d);
-    if (i.tipo === 'video' || i.tipo === 'audio') i.corteInicio = arredondar((i.corteInicio ?? 0) + d * (i.velocidade ?? 1));
+    if (comCorte(i)) i.corteInicio = arredondar((i.corteInicio ?? 0) + d * (i.velocidade ?? 1));
     deslocarKeyframes(i, -d);
   }
 
@@ -1576,7 +2140,7 @@ const TL = (() => {
     const el = e.currentTarget;
     el.setPointerCapture(e.pointerId);
     const x0 = e.clientX;
-    const antes = JSON.stringify(s.t);
+    const antes = foto();
     const inicial = clonar(trilha.itens);
     const pontos = pontosDeImã(item.id);
     const fimOriginal = item.inicio + item.duracao;
@@ -1622,6 +2186,7 @@ const TL = (() => {
   function iniciarArraste(e, item, trilha, modo) {
     if (e.button !== 0) return;
     e.stopPropagation();
+    if (trilha.bloqueada) return;
     // Ctrl ou Shift + clique liga e desliga o item na seleção.
     if (e.ctrlKey || e.metaKey || e.shiftKey) return selecionar(item.id, { alternar: true });
     // Alt + clique pega só este item, sem o vídeo ou o áudio vinculado.
@@ -1658,10 +2223,10 @@ const TL = (() => {
     el.setPointerCapture(e.pointerId);
     const x0 = e.clientX;
     const original = { inicio: item.inicio, duracao: item.duracao, corteInicio: item.corteInicio };
-    const antes = JSON.stringify(s.t);
+    const antes = foto();
     const pontos = pontosDeImã(item.id);
     const vel = item.velocidade ?? 1;
-    const temFonte = item.tipo === 'video' || item.tipo === 'audio';
+    const temFonte = comCorte(item);
     let mudou = false;
 
     // Aqui só as pontas (aparar); mover é arrastarMover.
@@ -1715,10 +2280,38 @@ const TL = (() => {
     el.addEventListener('pointercancel', aoSoltar);
   }
 
+  // Contador de tempo arrastável (como Escala e Volume): para os lados anda 1 quadro por pixel, com Shift 10.
+  function tempoArrastavel(el, ler, ir) {
+    el.classList.add('tempo-arrastavel');
+    el.title = 'Arraste para os lados para mudar o tempo (Shift: mais rápido)';
+    el.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      el.setPointerCapture(e.pointerId);
+      const x0 = e.clientX;
+      const t0 = ler();
+      const mover = (ev) => {
+        document.body.classList.add('arrastando-valor');
+        ir(t0 + ((ev.clientX - x0) * (ev.shiftKey ? 10 : 1)) / (s.t?.fps || 30));
+      };
+      const soltar = () => {
+        document.body.classList.remove('arrastando-valor');
+        el.removeEventListener('pointermove', mover);
+        el.removeEventListener('pointerup', soltar);
+        el.removeEventListener('pointercancel', soltar);
+      };
+      el.addEventListener('pointermove', mover);
+      el.addEventListener('pointerup', soltar);
+      el.addEventListener('pointercancel', soltar);
+    });
+  }
+
   function arrastarCursor(e) {
+    s.arrastandoCursor = true;
     irPara(tempoDoEvento(e));
     const mover = (ev) => irPara(tempoDoEvento(ev));
     const soltar = () => {
+      s.arrastandoCursor = false;
       window.removeEventListener('pointermove', mover);
       window.removeEventListener('pointerup', soltar);
     };
@@ -1736,7 +2329,7 @@ const TL = (() => {
     novo.inicio = arredondar(c);
     novo.duracao = arredondar(item.duracao - offset);
     item.duracao = arredondar(offset);
-    if (item.tipo === 'video' || item.tipo === 'audio') {
+    if (comCorte(item)) {
       novo.corteInicio = arredondar((item.corteInicio ?? 0) + offset * (item.velocidade ?? 1));
     }
     if (item.palavras) {
@@ -1757,14 +2350,20 @@ const TL = (() => {
     return true;
   }
 
-  // Divide o item selecionado; sem seleção, tudo o que está sob o cursor.
+  // Faixas de destino, como no Premiere: sem nenhuma marcada, todas.
+  function faixasDeDestino() {
+    const marcadas = s.t.trilhas.filter((tr) => !tr.semAlvo);
+    return marcadas.length ? marcadas : s.t.trilhas;
+  }
+
+  // Divide o item selecionado; sem seleção, o que está sob o cursor nas faixas de destino (todas: Ctrl+Shift+K).
   function dividir() {
     const c = s.tempo;
-    const noCursor = (i) => i.inicio < c && i.inicio + i.duracao > c;
+    const noCursor = (i) => i.inicio < c && i.inicio + i.duracao > c && !travado(i);
     const selecionados = todosItens().filter((i) => s.selecao.has(i.id) && noCursor(i));
     const alvos = selecionados.length
       ? selecionados.map((i) => [i, trilhaDe(i.id)])
-      : s.t.trilhas.flatMap((tr) => tr.itens.filter(noCursor).map((i) => [i, tr]));
+      : faixasDeDestino().flatMap((tr) => tr.itens.filter(noCursor).map((i) => [i, tr]));
     if (!alvos.length) return;
     alterar(() => alvos.forEach(([i, tr]) => dividirItem(i, tr, c)));
   }
@@ -1790,6 +2389,227 @@ const TL = (() => {
     });
   }
 
+  // Congelar quadro, como o "Adicionar quadro congelado" do Premiere: do cursor até o fim do clipe, a imagem fica
+  // parada no quadro do cursor. O trecho vira uma imagem (PNG tirado do arquivo) com o mesmo enquadramento e efeitos;
+  // nada muda de lugar na timeline, então narração e música continuam no tempo.
+  async function congelarQuadro(item) {
+    const c = noQuadro(s.tempo);
+    if (s.bloqueada || item.tipo !== 'video' || c >= item.inicio + item.duracao - 0.001) return;
+    const desde = Math.max(c, item.inicio);
+    const segundo = (item.corteInicio ?? 0) + (desde - item.inicio) * (item.velocidade ?? 1);
+    avisar('Congelando o quadro…');
+    let png;
+    try {
+      png = await api.congelarQuadro({ id: s.id, arquivo: item.arquivo, segundo });
+    } catch (e) {
+      avisar('Não congelou: ' + e.message.split('\n').at(-1));
+      return;
+    }
+    avisar('');
+    const trilha = trilhaDe(item.id);
+    // A timeline mudou enquanto o quadro era tirado (o clipe sumiu ou saiu do cursor).
+    if (!trilha || !(desde >= item.inicio && desde < item.inicio + item.duracao - 0.001)) return;
+    alterar(() => {
+      const parado = dividirItem(item, trilha, desde) ? trilha.itens[trilha.itens.indexOf(item) + 1] : item;
+      parado.tipo = 'imagem';
+      parado.arquivo = png;
+      parado.ajuste = item.ajuste ?? 'cover';
+      for (const k of ['corteInicio', 'velocidade', 'volume']) delete parado[k];
+      s.sel = parado.id;
+      s.selecao = new Set([parado.id]);
+    });
+  }
+
+  // Reverter clipe: troca o arquivo por uma cópia invertida do trecho usado (feita no processo principal). Um clipe já
+  // revertido volta ao original. O lugar e a duração na timeline não mudam.
+  async function reverterClipe(item) {
+    if (s.bloqueada || item.tipo !== 'video') return;
+    if (item.reversoDe) {
+      alterar(() => {
+        item.arquivo = item.reversoDe.arquivo;
+        item.corteInicio = item.reversoDe.corteInicio;
+        delete item.reversoDe;
+      });
+      return;
+    }
+    const vel = item.velocidade ?? 1;
+    avisar('Invertendo o clipe… (vídeos 4K levam alguns segundos por segundo de clipe)');
+    let nome;
+    try {
+      nome = await api.reverterTrecho({ id: s.id, arquivo: item.arquivo, inicio: item.corteInicio ?? 0, duracao: item.duracao * vel });
+    } catch (e) {
+      avisar('Não inverteu: ' + e.message.split('\n').at(-1));
+      return;
+    }
+    if (!trilhaDe(item.id)) return;
+    alterar(() => {
+      item.reversoDe = { arquivo: item.arquivo, corteInicio: item.corteInicio ?? 0 };
+      item.arquivo = nome;
+      item.corteInicio = 0;
+    });
+    await carregarMidia();
+    avisar('Clipe invertido. Repita "Reverter clipe" para voltar ao original.');
+  }
+
+  // Rampa de velocidade: o clipe vira 8 pedaços com velocidades em curva (rampas.js), na mesma duração.
+  function rampaDeVelocidade(item, rampa) {
+    if (s.bloqueada || item.tipo !== 'video') return;
+    const tr = trilhaDe(item.id);
+    const pedacos = Rampas.pedacosDaRampa(item, rampa, noQuadro);
+    if (pedacos.some((p) => p.duracao < umQuadro() - 0.0001)) return avisar('Clipe curto demais para a rampa.');
+    alterar(() => {
+      // dividirItem cuida de keyframes, transições, vínculo e animações; depois cada pedaço ganha velocidade e corte.
+      const partes = [item];
+      for (let k = 1; k < pedacos.length; k++) {
+        const atual = partes.at(-1);
+        if (!dividirItem(atual, tr, pedacos[k].inicio)) break;
+        partes.push(tr.itens[tr.itens.indexOf(atual) + 1]);
+      }
+      partes.forEach((p, k) => {
+        const alvo = pedacos[k];
+        p.inicio = arredondar(alvo.inicio);
+        p.duracao = arredondar(alvo.duracao);
+        p.corteInicio = arredondar(alvo.corteInicio);
+        p.velocidade = Math.round(alvo.velocidade * 10000) / 10000;
+      });
+      s.sel = null;
+      s.selecao = new Set(partes.map((p) => p.id));
+    });
+    avisar(`Rampa "${Rampas.RAMPAS[rampa].nome}" aplicada (8 pedaços, mesma duração).`);
+  }
+
+  // Fecha os vãos entre os clipes da faixa (o "Fechar lacuna" do Premiere). O que está vinculado em outras faixas
+  // (o áudio do mesmo trecho) anda junto.
+  const vaosDe = (trilha) => {
+    const itens = [...trilha.itens].sort((a, b) => a.inicio - b.inicio);
+    return itens.slice(1).some((i, k) => i.inicio > itens[k].inicio + itens[k].duracao + 0.001);
+  };
+  function fecharVaos(trilha) {
+    alterar(() => {
+      const itens = [...trilha.itens].sort((a, b) => a.inicio - b.inicio);
+      let fim = itens[0]?.inicio ?? 0;
+      let recuo = 0;
+      for (const i of itens) {
+        if (i.inicio - recuo > fim + 0.001) recuo = i.inicio - fim;
+        if (recuo > 0) {
+          i.inicio = arredondar(i.inicio - recuo);
+          if (i.vinculo) for (const o of todosItens()) if (o !== i && o.vinculo === i.vinculo && !trilha.itens.includes(o)) o.inicio = arredondar(Math.max(0, o.inicio - recuo));
+        }
+        fim = i.inicio + i.duracao;
+      }
+    });
+  }
+
+  // Salva o quadro do cursor em PNG, no tamanho do projeto (capa do Reels, miniatura).
+  async function salvarQuadroAtual() {
+    if (!s.t) return;
+    await salvarAgora();
+    avisar('Salvando o quadro…');
+    try {
+      const salvo = await api.salvarQuadro({ id: s.id, segundo: noQuadro(s.tempo), nome: s.nome });
+      avisar(salvo ? `Quadro salvo: ${salvo.split(/[\\/]/).pop()}` : '');
+      if (salvo) setTimeout(() => qs('#tl-aviso').textContent.startsWith('Quadro salvo') && avisar(''), 5000);
+    } catch (e) {
+      avisar('Não salvou o quadro: ' + e.message.split('\n').at(-1));
+    }
+  }
+
+  // Aninhar (como no Premiere): os selecionados viram uma sequência aninhada no lugar deles, na faixa de vídeo mais
+  // baixa entre as deles. Cada faixa que tinha algo selecionado vira uma faixa dentro dela, na mesma ordem.
+  function aninhar() {
+    if (s.bloqueada) return;
+    const alvos = todosItens().filter((i) => s.selecao.has(i.id) && !travado(i));
+    const destino = s.t.trilhas.find((tr) => !ehAudio(tr) && tr.itens.some((i) => alvos.includes(i)));
+    if (!destino) return avisar('Para aninhar, selecione pelo menos um clipe de vídeo, imagem ou gráfico.');
+    const ini = Math.min(...alvos.map((i) => i.inicio));
+    const fim = Math.max(...alvos.map((i) => i.inicio + i.duracao));
+    const existentes = new Set(itensProfundos().filter((i) => i.tipo === 'aninhada').map((i) => i.nome));
+    let k = 1;
+    while (existentes.has(`Sequência aninhada ${String(k).padStart(2, '0')}`)) k++;
+    const nome = `Sequência aninhada ${String(k).padStart(2, '0')}`;
+    alterar(() => {
+      const ids = new Set(alvos.map((i) => i.id));
+      const trilhas = [];
+      for (const tr of s.t.trilhas) {
+        const itens = tr.itens.filter((i) => ids.has(i.id));
+        if (!itens.length) continue;
+        const dentro = (tr.transicoes ?? []).filter((x) => (!x.de || ids.has(x.de)) && (!x.para || ids.has(x.para)));
+        tr.itens = tr.itens.filter((i) => !ids.has(i.id));
+        // Transição entre um que entrou e um que ficou: o lado que saiu deixa de existir aqui fora.
+        if (tr.transicoes) {
+          tr.transicoes = tr.transicoes.filter((x) => !dentro.includes(x));
+          for (const x of tr.transicoes) {
+            if (ids.has(x.de)) delete x.de;
+            if (ids.has(x.para)) delete x.para;
+          }
+          tr.transicoes = tr.transicoes.filter((x) => x.de || x.para);
+          if (!tr.transicoes.length) delete tr.transicoes;
+        }
+        trilhas.push({ id: novoId(), tipo: ehAudio(tr) ? 'audio' : 'video', ...(tr.nome ? { nome: tr.nome } : {}), itens: itens.map((i) => ({ ...i, inicio: arredondar(i.inicio - ini) })), ...(dentro.length ? { transicoes: dentro } : {}) });
+      }
+      const n = { id: novoId(), tipo: 'aninhada', nome, inicio: arredondar(ini), duracao: arredondar(fim - ini), corteInicio: 0, trilhas };
+      destino.itens.push(n);
+      s.sel = n.id;
+      s.selecao = new Set([n.id]);
+    });
+    avisar(`${nome}: clique com o botão direito nela para desaninhar.`);
+  }
+
+  // Recorta um item ao trecho [a, b] de dentro da aninhada (mesma conta de aninhada-nucleo.mjs).
+  function recortarItem(i, a, b) {
+    const ini = Math.max(i.inicio, a);
+    const fim = Math.min(i.inicio + i.duracao, b);
+    if (fim - ini < 0.0005) return null;
+    const d = ini - i.inicio;
+    const novo = { ...clonar(i), inicio: arredondar(ini - a), duracao: arredondar(fim - ini) };
+    if (d > 0.0005) {
+      if (comCorte(i)) novo.corteInicio = arredondar((i.corteInicio ?? 0) + d * (i.velocidade ?? 1));
+      if (novo.palavras) novo.palavras = novo.palavras.map((p) => ({ ...p, inicio: p.inicio - d, fim: p.fim - d })).filter((p) => p.fim > 0);
+      if (novo.keyframes) for (const k of Object.keys(novo.keyframes)) novo.keyframes[k] = novo.keyframes[k].map((x) => ({ ...x, t: arredondar(x.t - d) }));
+      delete novo.entrada;
+    }
+    if (fim < i.inicio + i.duracao - 0.0005) delete novo.saida;
+    return novo;
+  }
+
+  // Desaninhar: o conteúdo volta para a timeline no lugar da aninhada, cada faixa de dentro na primeira faixa do mesmo
+  // tipo (a partir da dela) que estiver livre nesse trecho; sem nenhuma, numa nova. O que era da aninhada (movimento,
+  // efeitos) não passa para os clipes.
+  function desaninhar(n) {
+    const tr = trilhaDe(n.id);
+    if (!tr || s.bloqueada) return;
+    alterar(() => {
+      tr.itens.splice(tr.itens.indexOf(n), 1);
+      const a = n.corteInicio ?? 0;
+      const b = a + n.duracao;
+      // Livre onde os clipes de dentro caem (não no trecho inteiro da aninhada).
+      const livre = (faixa, itens) => !faixa.bloqueada && !faixa.itens.some((i) => itens.some((o) => i.inicio < o.inicio + o.duracao - 0.001 && i.inicio + i.duracao > o.inicio + 0.001));
+      let desde = s.t.trilhas.indexOf(tr);
+      let ultimaAudio = -1;
+      for (const sub of n.trilhas ?? []) {
+        const itens = sub.itens.map((i) => recortarItem(i, a, b)).filter(Boolean).map((i) => ({ ...i, inicio: arredondar(i.inicio + n.inicio) }));
+        if (!itens.length) continue;
+        const ids = new Set(itens.map((i) => i.id));
+        const transicoes = (sub.transicoes ?? []).filter((x) => (!x.de || ids.has(x.de)) && (!x.para || ids.has(x.para)));
+        const audio = sub.tipo === 'audio';
+        const inicioBusca = audio ? ultimaAudio + 1 : desde;
+        let k = s.t.trilhas.findIndex((x, j) => j >= inicioBusca && ehAudio(x) === audio && livre(x, itens));
+        if (k < 0) {
+          const nova = { id: novoId(), tipo: audio ? 'audio' : 'video', itens: [] };
+          k = audio ? s.t.trilhas.length : Math.max(desde, s.t.trilhas.findLastIndex((x) => !ehAudio(x))) + 1;
+          s.t.trilhas.splice(k, 0, nova);
+        }
+        const faixa = s.t.trilhas[k];
+        faixa.itens.push(...itens);
+        if (transicoes.length) faixa.transicoes = [...(faixa.transicoes ?? []), ...transicoes];
+        if (audio) ultimaAudio = k;
+        else desde = k + 1;
+      }
+      s.sel = null;
+      s.selecao = new Set();
+    });
+  }
+
   // V: desativa os clipes selecionados (somem da prévia e do render, mas ficam na timeline, mais escuros).
   // Se algum ainda está ativo, desativa todos; se todos já estão desativados, ativa de volta.
   function alternarDesativados() {
@@ -1808,7 +2628,10 @@ const TL = (() => {
 
   // Pontos de edição (começo e fim de cada clipe, em todas as faixas): ↑ e ↓ andam entre eles.
   function irParaPonto(sentido) {
-    const pontos = [...new Set([0, ...todosItens().flatMap((i) => [i.inicio, i.inicio + i.duracao]).map(arredondar)])].sort((a, b) => a - b);
+    // Só as faixas de destino, como no Premiere (sem nenhuma marcada, todas).
+    const marcadas = s.t.trilhas.filter((tr) => !tr.semAlvo);
+    const itens = (marcadas.length ? marcadas : s.t.trilhas).flatMap((tr) => tr.itens);
+    const pontos = [...new Set([0, ...itens.flatMap((i) => [i.inicio, i.inicio + i.duracao]).map(arredondar)])].sort((a, b) => a - b);
     const alvo = sentido > 0 ? pontos.find((p) => p > s.tempo + 0.001) : [...pontos].reverse().find((p) => p < s.tempo - 0.001);
     if (alvo != null) irPara(alvo);
   }
@@ -1837,39 +2660,47 @@ const TL = (() => {
     alterar(() => alvos.forEach((i) => (i.inicio = arredondar(i.inicio + d))));
   }
 
-  // Q e W: corta do começo do clipe até o cursor (Q) ou do cursor até o fim (W) e fecha o vão na faixa.
-  // Vale para os selecionados sob o cursor; sem eles, para tudo o que está sob o cursor.
+  // Q e W, como no Premiere: tira do ponto de edição anterior até o cursor (Q) ou do cursor até o próximo (W) e fecha o
+  // vão. O trecho é um só para todas as faixas envolvidas, então narração, legenda e vídeo andam juntos e não perdem a
+  // sincronia. Vale para as faixas dos selecionados sob o cursor; sem eles, para as faixas de destino.
   function apararNoCursor(lado) {
     const c = s.tempo;
-    const noCursor = (i) => i.inicio < c - 0.001 && i.inicio + i.duracao > c + 0.001;
+    const noCursor = (i) => i.inicio < c - 0.001 && i.inicio + i.duracao > c + 0.001 && !travado(i);
     const sel = todosItens().filter((i) => s.selecao.has(i.id) && noCursor(i));
-    const alvos = sel.length ? sel : todosItens().filter(noCursor);
+    const alvos = sel.length ? sel : faixasDeDestino().flatMap((tr) => tr.itens.filter(noCursor));
     if (!alvos.length) return;
-    let volta = null;
+    // No quadro: legenda e vídeo raramente terminam no mesmo milissegundo, e sem isso sobrava uma lasca de clipe menor
+    // que um quadro.
+    const a = noQuadro(lado === 'inicio' ? Math.max(...alvos.map((i) => i.inicio)) : c);
+    const b = noQuadro(lado === 'inicio' ? c : Math.min(...alvos.map((i) => i.inicio + i.duracao)));
+    if (b - a < 0.001) return;
+    const faixas = [...new Set(alvos.map((i) => trilhaDe(i.id)))];
     alterar(() => {
-      for (const item of alvos) {
-        const tr = trilhaDe(item.id);
-        if (!dividirItem(item, tr, c)) continue;
-        const novo = tr.itens[tr.itens.indexOf(item) + 1];
-        const sai = lado === 'inicio' ? item : novo;
-        const corte = sai.duracao;
-        const fim = sai.inicio + sai.duracao;
-        if (lado === 'inicio') volta = Math.min(volta ?? Infinity, item.inicio);
-        tr.itens.splice(tr.itens.indexOf(sai), 1);
-        tr.transicoes = (tr.transicoes ?? []).filter((x) => x.de !== sai.id && x.para !== sai.id);
-        if (!tr.transicoes.length) delete tr.transicoes;
-        for (const i of tr.itens) if (i.inicio >= fim - 0.001) i.inicio = arredondar(i.inicio - corte);
-      }
+      for (const tr of faixas) removerTrecho(tr, a, b);
       s.sel = null;
       s.selecao = new Set();
     });
-    if (volta != null) irPara(volta);
+    if (lado === 'inicio') irPara(a);
+  }
+
+  // Tira [a, b] de uma faixa (dividindo o que cruza as bordas) e puxa o que vem depois pelo mesmo tanto.
+  function removerTrecho(tr, a, b) {
+    const cruza = (x) => (i) => i.inicio < x - 0.001 && i.inicio + i.duracao > x + 0.001;
+    for (const i of tr.itens.filter(cruza(a))) dividirItem(i, tr, a);
+    for (const i of tr.itens.filter(cruza(b))) dividirItem(i, tr, b);
+    const sai = new Set(tr.itens.filter((i) => i.inicio >= a - 0.001 && i.inicio + i.duracao <= b + 0.001).map((i) => i.id));
+    tr.itens = tr.itens.filter((i) => !sai.has(i.id));
+    if (tr.transicoes) {
+      tr.transicoes = tr.transicoes.filter((x) => !sai.has(x.de) && !sai.has(x.para));
+      if (!tr.transicoes.length) delete tr.transicoes;
+    }
+    for (const i of tr.itens) if (i.inicio >= b - 0.001) i.inicio = arredondar(i.inicio - (b - a));
   }
 
   // Ctrl+Shift+K: divide todas as faixas no cursor, com ou sem seleção.
   function dividirTudo() {
     const c = s.tempo;
-    const alvos = s.t.trilhas.flatMap((tr) => tr.itens.filter((i) => i.inicio < c && i.inicio + i.duracao > c).map((i) => [i, tr]));
+    const alvos = s.t.trilhas.filter((tr) => !tr.bloqueada).flatMap((tr) => tr.itens.filter((i) => i.inicio < c && i.inicio + i.duracao > c).map((i) => [i, tr]));
     if (alvos.length) alterar(() => alvos.forEach(([i, tr]) => dividirItem(i, tr, c)));
   }
 
@@ -1898,6 +2729,32 @@ const TL = (() => {
     const ids = alvosDeTransicao();
     if (!ids.length) return avisar('Selecione os clipes, ou ponha o cursor num corte entre dois clipes.');
     aplicarTransicaoEntrada(ids, tipo);
+  }
+
+  // Shift+D, como a transição de áudio padrão do Premiere: fade de saída em quem termina no corte e de entrada em quem
+  // começa nele (nas faixas de áudio de destino). Com clipes de áudio selecionados, fade nas duas pontas deles.
+  // shortcut: são os fadeIn/fadeOut que o áudio já tem, sem sobrepor os clipes; o volume desce no corte em vez de cruzar.
+  function fadeDeAudio(dur = 0.3) {
+    if (s.bloqueada) return;
+    const tol = umQuadro() / 2 + 0.001;
+    const c = s.tempo;
+    const sel = todosItens().filter((i) => s.selecao.has(i.id) && i.tipo === 'audio' && !travado(i));
+    const mudancas = [];
+    if (sel.length) for (const i of sel) mudancas.push([i, 'fadeIn'], [i, 'fadeOut']);
+    else {
+      for (const tr of faixasDeDestino().filter((x) => ehAudio(x) && !x.bloqueada)) {
+        for (const i of tr.itens) {
+          if (i.tipo !== 'audio') continue;
+          if (Math.abs(i.inicio + i.duracao - c) <= tol) mudancas.push([i, 'fadeOut']);
+          if (Math.abs(i.inicio - c) <= tol) mudancas.push([i, 'fadeIn']);
+        }
+      }
+    }
+    if (!mudancas.length) return avisar('Selecione clipes de áudio, ou ponha o cursor num corte de uma faixa de áudio (↑ e ↓ vão até os cortes).');
+    alterar(() => {
+      for (const [i, campo] of mudancas) i[campo] = arredondar(Math.min(dur, i.duracao / 2));
+    });
+    avisar(`Fade de ${String(dur).replace('.', ',')} s em ${mudancas.length} ${mudancas.length === 1 ? 'ponta' : 'pontas'} de áudio.`);
   }
 
   function aplicarTransicaoATodos(tipo) {
@@ -1939,7 +2796,8 @@ const TL = (() => {
     s.trChave = chave;
     const atual = lista.length === s.selecao.size && lista.length ? lista[0][1] : null;
     s.trCategoria ??= 'Todas';
-    s.trDuracao ??= 0.5;
+    // A última duração escolhida na aba vira o padrão (guardado neste computador), como a duração padrão do Premiere.
+    s.trDuracao ??= Number(localStorage.getItem('movai.trDuracao')) || 0.5;
     s.trDirecao ??= 'esq';
     // Ao selecionar um clipe com transição, a aba mostra a duração e a direção dela.
     if (atual && s.trVista !== atual.id) {
@@ -1980,7 +2838,10 @@ const TL = (() => {
       s.trDuracao = Number(faixa.value);
       valor.textContent = `${s.trDuracao.toFixed(1).replace('.', ',')} s`;
     };
-    faixa.onchange = () => reaplicarNaSelecao();
+    faixa.onchange = () => {
+      localStorage.setItem('movai.trDuracao', String(s.trDuracao));
+      reaplicarNaSelecao();
+    };
     linhaDur.append(faixa, valor);
     const dirs = novo('div', 'tr-dirs');
     dirs.title = 'Direção de Empurrar, Deslizar, Chicote e Cortina';
@@ -2540,7 +3401,7 @@ const TL = (() => {
     box.hidden = true;
     box.innerHTML = `
       <div class="fonte-cab"><span class="fonte-titulo">Origem</span><span class="fonte-nome"></span><button type="button" class="fonte-fechar" title="Fechar (Esc)">×</button></div>
-      <div class="fonte-tela"><video class="fonte-video" preload="auto" playsinline></video><img class="fonte-img" alt="" /><div class="fonte-onda"></div></div>
+      <div class="fonte-tela"><video class="fonte-video" preload="auto" playsinline></video><img class="fonte-img" alt="" /><canvas class="fonte-ondas" hidden title="Arraste para marcar o trecho; arraste as bordas para ajustar; clique para ir ao ponto. Roda: zoom; Shift+roda: andar; clique duplo: tudo."></canvas></div>
       <div class="fonte-trilho" title="Clique ou arraste para ir até o momento"><div class="fonte-faixa"></div><div class="fonte-cursor"></div></div>
       <div class="fonte-ctrl">
         <span class="fonte-tempo">00:00.00</span>
@@ -2593,7 +3454,11 @@ const TL = (() => {
       zoomSel.value = fonte.zoom == null ? '' : opcao ? opcao.value : 'x';
       tela.classList.toggle('com-zoom', w > W + 1 || h > H + 1);
     };
-    new ResizeObserver(() => fonte.enquadrar()).observe(tela);
+    new ResizeObserver(() => {
+      fonte.enquadrar();
+      desenharOndaFonte();
+    }).observe(tela);
+    ligarOndaFonte(box, (t) => ir(t));
     video.addEventListener('loadedmetadata', () => fonte.enquadrar());
     imagem.addEventListener('load', () => fonte.enquadrar());
     zoomSel.onchange = () => {
@@ -2668,6 +3533,10 @@ const TL = (() => {
       window.addEventListener('pointermove', mover);
       window.addEventListener('pointerup', soltar);
     });
+    tempoArrastavel(box.querySelector('.fonte-tempo'), tempoAtual, (t) => {
+      ir(t);
+      desenharFonte();
+    });
     box.querySelectorAll('.fonte-botoes button, .fonte-acoes button[data-a]').forEach((b) => {
       b.onclick = () => acaoFonte(b.dataset.a);
     });
@@ -2723,7 +3592,7 @@ const TL = (() => {
     const box = fonte.el;
     const video = box.querySelector('.fonte-video');
     const img = box.querySelector('.fonte-img');
-    const onda = box.querySelector('.fonte-onda');
+    const ondas = box.querySelector('.fonte-ondas');
     fonte.m = m;
     fonte.entrada = 0;
     fonte.saida = m.tipo === 'imagem' ? 3 : m.duracao ?? 5;
@@ -2736,15 +3605,23 @@ const TL = (() => {
     video.pause();
     img.hidden = m.tipo !== 'imagem';
     video.hidden = m.tipo === 'imagem';
-    onda.hidden = m.tipo !== 'audio';
+    ondas.hidden = m.tipo !== 'audio';
+    fonte.picos = null;
+    fonte.vista = { de: 0, ate: m.duracao || 1 };
     if (m.tipo === 'imagem') {
       video.removeAttribute('src');
       img.src = urlDaMidia(m.arquivo);
     } else {
       video.src = urlDaMidia(m.arquivo);
       video.currentTime = 0;
-      const o = s.midia[m.arquivo]?.onda;
-      onda.style.backgroundImage = o ? `url("${urlArquivo(o)}")` : '';
+      if (m.tipo === 'audio') {
+        const id = s.id;
+        api.picosTimeline({ id, arquivo: m.arquivo }).then((picos) => {
+          if (fonte.m !== m || s.id !== id) return;
+          fonte.picos = picos ?? new Uint8Array(0);
+          desenharOndaFonte();
+        });
+      }
     }
     box.hidden = false;
     fonte.zoom = null;
@@ -2779,6 +3656,190 @@ const TL = (() => {
     box.querySelector('.fonte-dur').textContent = `Trecho ${formatarTempo(fonte.saida - fonte.entrada)}`;
     box.querySelector('[data-a="tocar"]').textContent = video.paused ? '▶' : '❚❚';
     box.querySelector('[data-a="inserir"]').disabled = s.bloqueada;
+    // Tocando: a vista da onda acompanha o cursor, como no Premiere.
+    const v = fonte.vista;
+    if (fonte.m.tipo === 'audio' && v && !video.paused && (t > v.ate || t < v.de)) {
+      const span = v.ate - v.de;
+      fonte.vista = { de: Math.max(0, Math.min(dur - span, t)), ate: Math.max(0, Math.min(dur - span, t)) + span };
+    }
+    desenharOndaFonte();
+  }
+
+  // ---------- forma de onda da Origem (áudios), como o monitor Source do Premiere ----------
+  // A onda ocupa a tela toda: o trecho marcado fica em azul, o resto apagado; a régua mostra os tempos da vista.
+  const PICOS_POR_SEG = 200;
+  const ALTURA_REGUA = 20;
+  const BORDA_PEGA = 7; // px de cada lado da entrada/saída que pegam a borda
+
+  function desenharOndaFonte() {
+    const cv = fonte.el?.querySelector('.fonte-ondas');
+    if (!cv || cv.hidden || !fonte.m) return;
+    const W = cv.clientWidth;
+    const H = cv.clientHeight;
+    if (!W || !H) return;
+    const dpr = window.devicePixelRatio || 1;
+    if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) {
+      cv.width = Math.round(W * dpr);
+      cv.height = Math.round(H * dpr);
+    }
+    const c = cv.getContext('2d');
+    c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const { de, ate } = fonte.vista;
+    const span = Math.max(1e-6, ate - de);
+    const x = (t) => ((t - de) / span) * W;
+    c.fillStyle = '#0e0e11';
+    c.fillRect(0, 0, W, H);
+    const xIn = x(fonte.entrada);
+    const xOut = x(fonte.saida);
+    c.fillStyle = 'rgba(61, 123, 242, 0.16)';
+    c.fillRect(xIn, ALTURA_REGUA, xOut - xIn, H - ALTURA_REGUA);
+    // régua: um rótulo a cada ~90 px, num passo redondo
+    c.fillStyle = '#19191c';
+    c.fillRect(0, 0, W, ALTURA_REGUA);
+    const passo = [0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120].find((p) => (p / span) * W >= 90) ?? 300;
+    c.fillStyle = '#8a8a93';
+    c.strokeStyle = '#3a3a41';
+    c.font = '10px Consolas, monospace';
+    c.beginPath();
+    for (let t = Math.ceil(de / passo) * passo; t <= ate; t += passo) {
+      const px = Math.round(x(t)) + 0.5;
+      c.moveTo(px, ALTURA_REGUA - 6);
+      c.lineTo(px, ALTURA_REGUA);
+      c.fillText(formatarTempo(t), px + 3, 12);
+    }
+    c.stroke();
+    // onda espelhada, um traço por pixel com o maior pico daquele pedaço
+    const meio = ALTURA_REGUA + (H - ALTURA_REGUA) / 2;
+    const alto = (H - ALTURA_REGUA) / 2 - 6;
+    const picos = fonte.picos;
+    if (!picos) {
+      c.fillStyle = '#8a8a93';
+      c.font = '13px "Segoe UI", sans-serif';
+      c.fillText('Lendo o áudio…', 12, meio);
+    } else {
+      for (let px = 0; px < W; px++) {
+        const t0 = de + (px / W) * span;
+        const i0 = Math.floor(t0 * PICOS_POR_SEG);
+        const i1 = Math.max(i0 + 1, Math.floor((de + ((px + 1) / W) * span) * PICOS_POR_SEG));
+        let p = 0;
+        for (let i = i0; i < i1 && i < picos.length; i++) if (picos[i] > p) p = picos[i];
+        const h = Math.max(0.5, (p / 255) * alto);
+        c.fillStyle = t0 >= fonte.entrada && t0 <= fonte.saida ? '#6ea0ff' : '#3b4a63';
+        c.fillRect(px, meio - h, 1, h * 2);
+      }
+    }
+    c.fillStyle = '#2c2c31';
+    c.fillRect(0, meio, W, 1);
+    // entrada e saída: linha, aba e o tempo
+    const borda = (px, rotulo, esquerda) => {
+      c.fillStyle = '#5b93f6';
+      c.fillRect(Math.round(px) - 1, ALTURA_REGUA, 2, H - ALTURA_REGUA);
+      c.fillRect(esquerda ? px : px - 8, ALTURA_REGUA, 8, 12);
+      c.font = '11px Consolas, monospace';
+      const w = c.measureText(rotulo).width + 8;
+      const lx = esquerda ? px + 10 : px - 10 - w;
+      c.fillStyle = 'rgba(14, 14, 17, 0.85)';
+      c.fillRect(lx, H - 20, w, 16);
+      c.fillStyle = '#9cc0ff';
+      c.fillText(rotulo, lx + 4, H - 8);
+    };
+    borda(xIn, '{ ' + formatarTempo(fonte.entrada), true);
+    borda(xOut, formatarTempo(fonte.saida) + ' }', false);
+    // cursor
+    const video = fonte.el.querySelector('.fonte-video');
+    const xt = Math.round(x(video.currentTime || 0));
+    c.fillStyle = '#ff4d4d';
+    c.fillRect(xt, 0, 1, H);
+    c.beginPath();
+    c.moveTo(xt - 5, 0);
+    c.lineTo(xt + 6, 0);
+    c.lineTo(xt + 0.5, 7);
+    c.fill();
+  }
+
+  function ligarOndaFonte(box, ir) {
+    const cv = box.querySelector('.fonte-ondas');
+    const dur = () => fonte.m?.duracao || 1;
+    const prender = (t) => Math.max(0, Math.min(dur(), t));
+    const tempoEm = (clientX) => {
+      const r = cv.getBoundingClientRect();
+      return prender(fonte.vista.de + ((clientX - r.left) / r.width) * (fonte.vista.ate - fonte.vista.de));
+    };
+    const pxDe = (t) => ((t - fonte.vista.de) / (fonte.vista.ate - fonte.vista.de)) * cv.clientWidth;
+    const bordaEm = (clientX) => {
+      const px = clientX - cv.getBoundingClientRect().left;
+      const dIn = Math.abs(px - pxDe(fonte.entrada));
+      const dOut = Math.abs(px - pxDe(fonte.saida));
+      if (Math.min(dIn, dOut) > BORDA_PEGA) return null;
+      return dIn <= dOut ? 'entrada' : 'saida';
+    };
+    cv.addEventListener('pointermove', (e) => {
+      if (e.buttons) return;
+      cv.style.cursor = bordaEm(e.clientX) ? 'ew-resize' : 'crosshair';
+    });
+    cv.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || !fonte.m) return;
+      e.preventDefault();
+      e.stopPropagation();
+      cv.setPointerCapture(e.pointerId);
+      const um = 1 / (s.t?.fps || 30);
+      const modo = bordaEm(e.clientX) ?? 'novo';
+      const t0 = tempoEm(e.clientX);
+      const x0 = e.clientX;
+      let arrastou = false;
+      const mover = (ev) => {
+        const t = tempoEm(ev.clientX);
+        if (modo === 'entrada') fonte.entrada = Math.min(t, fonte.saida - um);
+        else if (modo === 'saida') fonte.saida = Math.max(t, fonte.entrada + um);
+        else {
+          if (!arrastou && Math.abs(ev.clientX - x0) < 4) return;
+          arrastou = true;
+          fonte.entrada = Math.min(t0, t);
+          fonte.saida = Math.max(t0, t, fonte.entrada + um);
+        }
+        // O cursor vai junto com a borda que se move: o tempo dela aparece no contador.
+        ir(modo === 'entrada' ? fonte.entrada : modo === 'saida' ? fonte.saida : t);
+      };
+      const soltar = () => {
+        cv.removeEventListener('pointermove', mover);
+        cv.removeEventListener('pointerup', soltar);
+        cv.removeEventListener('pointercancel', soltar);
+        if (modo === 'novo' && !arrastou) ir(t0);
+        else desenharFonte();
+      };
+      cv.addEventListener('pointermove', mover);
+      cv.addEventListener('pointerup', soltar);
+      cv.addEventListener('pointercancel', soltar);
+    });
+    // Roda: zoom com o ponto do mouse parado. Shift+roda (ou roda de lado): anda na vista.
+    cv.addEventListener(
+      'wheel',
+      (e) => {
+        if (!fonte.m) return;
+        e.preventDefault();
+        const { de, ate } = fonte.vista;
+        const span = ate - de;
+        const lado = e.shiftKey ? e.deltaY : e.deltaX;
+        if (lado) {
+          const d = (lado / cv.clientWidth) * span;
+          const novoDe = Math.max(0, Math.min(dur() - span, de + d));
+          fonte.vista = { de: novoDe, ate: novoDe + span };
+        } else {
+          const t = tempoEm(e.clientX);
+          const novo = Math.max(0.25, Math.min(dur(), span * (e.deltaY < 0 ? 1 / 1.25 : 1.25)));
+          const fr = (t - de) / span;
+          const novoDe = Math.max(0, Math.min(dur() - novo, t - fr * novo));
+          fonte.vista = { de: novoDe, ate: novoDe + novo };
+        }
+        desenharOndaFonte();
+      },
+      { passive: false },
+    );
+    cv.addEventListener('dblclick', (e) => {
+      e.stopPropagation();
+      fonte.vista = { de: 0, ate: dur() };
+      desenharOndaFonte();
+    });
   }
 
   // ---------- atalhos de teclado (personalizáveis: Configurações ▸ Atalhos de teclado, ou Ctrl+Alt+K) ----------
@@ -2791,14 +3852,16 @@ const TL = (() => {
     ['recortar', 'Editar', 'Recortar', ['Ctrl+X'], () => copiarSelecao() && !s.bloqueada && excluir(false)],
     ['copiar', 'Editar', 'Copiar', ['Ctrl+C'], () => copiarSelecao()],
     ['colar', 'Editar', 'Colar no cursor', ['Ctrl+V'], () => colarSelecao()],
+    ['colarAtributos', 'Editar', 'Colar atributos nos selecionados', ['Ctrl+Alt+V'], () => abrirColarAtributos()],
     ['selecionarTudo', 'Editar', 'Selecionar tudo', ['Ctrl+A'], () => selecionarVarios(todosItens().map((i) => i.id))],
     ['excluir', 'Editar', 'Excluir', ['Delete', 'Backspace'], () => excluir(false)],
     ['excluirFechar', 'Editar', 'Excluir e fechar o vão', ['Shift+Delete', 'Shift+Backspace'], () => excluir(true)],
     ['dividir', 'Timeline', 'Dividir no cursor', ['S', 'Ctrl+K'], () => dividir()],
     ['dividirTudo', 'Timeline', 'Dividir todas as faixas no cursor', ['Ctrl+Shift+K'], () => dividirTudo()],
-    ['apararInicio', 'Timeline', 'Cortar do começo do clipe até o cursor e fechar o vão', ['Q'], () => apararNoCursor('inicio')],
-    ['apararFim', 'Timeline', 'Cortar do cursor até o fim do clipe e fechar o vão', ['W'], () => apararNoCursor('fim')],
+    ['apararInicio', 'Timeline', 'Cortar do ponto de edição anterior até o cursor e fechar o vão (igual em todas as faixas de destino)', ['Q'], () => apararNoCursor('inicio')],
+    ['apararFim', 'Timeline', 'Cortar do cursor até o próximo ponto de edição e fechar o vão (igual em todas as faixas de destino)', ['W'], () => apararNoCursor('fim')],
     ['transicaoPadrao', 'Timeline', 'Transição padrão (Dissolver) nos selecionados ou no corte', ['Ctrl+D'], () => aplicarTransicaoDaAba('cross_dissolve')],
+    ['fadeAudio', 'Timeline', 'Fade de áudio nos selecionados ou no corte do cursor', ['Shift+D'], () => fadeDeAudio()],
     ['marcador', 'Timeline', 'Adicionar marcador no cursor', ['M'], () => adicionarMarcador()],
     ['empurrarEsq', 'Timeline', 'Mover os selecionados um quadro para trás', ['Alt+ArrowLeft'], () => empurrarSelecao(-1)],
     ['empurrarDir', 'Timeline', 'Mover os selecionados um quadro para a frente', ['Alt+ArrowRight'], () => empurrarSelecao(1)],
@@ -2808,9 +3871,12 @@ const TL = (() => {
     ['zoomMenos', 'Timeline', 'Afastar a timeline', ['-'], () => aplicarZoom(s.pps / 1.25)],
     ['camadaAjuste', 'Timeline', 'Nova camada de ajuste no cursor', [], () => novaCamadaAjuste()],
     ['texto', 'Timeline', 'Adicionar texto', [], () => adicionarTexto()],
-    ['ima', 'Timeline', 'Ligar ou desligar o ímã', [], () => qs('#tl-ima').click()],
+    ['ima', 'Timeline', 'Ligar ou desligar o ímã', ['Shift+S'], () => qs('#tl-ima').click()],
     ['ajustarNaTela', 'Timeline', 'Ajustar a timeline na tela', ['\\'], () => ajustarNaTela()],
     ['tocar', 'Reprodução', 'Tocar / pausar', ['Space'], () => tocarOuPausar()],
+    ['shuttleTras', 'Reprodução', 'Tocar para trás (de novo: mais rápido)', ['J'], () => shuttle(-1)],
+    ['shuttlePausa', 'Reprodução', 'Pausar', ['K'], () => shuttle(0)],
+    ['shuttleFrente', 'Reprodução', 'Tocar para a frente (de novo: mais rápido)', ['L'], () => shuttle(1)],
     ['quadroAntes', 'Reprodução', 'Um quadro para trás', ['ArrowLeft'], () => irPara(s.tempo - 1 / fps())],
     ['quadroDepois', 'Reprodução', 'Um quadro para a frente', ['ArrowRight'], () => irPara(s.tempo + 1 / fps())],
     ['segundoAntes', 'Reprodução', 'Um segundo para trás', ['Shift+ArrowLeft'], () => irPara(s.tempo - 1)],
@@ -2822,6 +3888,7 @@ const TL = (() => {
     ['marcadorAntes', 'Reprodução', 'Marcador anterior', ['Ctrl+Shift+M'], () => irParaMarcador(-1)],
     ['marcadorDepois', 'Reprodução', 'Próximo marcador', ['Shift+M'], () => irParaMarcador(1)],
     ['desativar', 'Timeline', 'Desativar / ativar os clipes selecionados', ['V'], () => alternarDesativados()],
+    ['aninhar', 'Timeline', 'Aninhar os selecionados (sequência aninhada)', ['Alt+N'], () => aninhar()],
     ['ferramenta.selecao', 'Ferramentas', 'Selecionar', ['A'], () => escolherFerramenta('selecao')],
     ['ferramenta.ripple', 'Ferramentas', 'Ripple', ['B'], () => escolherFerramenta('ripple')],
     ['ferramenta.roll', 'Ferramentas', 'Roll', ['N'], () => escolherFerramenta('roll')],
@@ -2829,6 +3896,7 @@ const TL = (() => {
     ['ferramenta.slide', 'Ferramentas', 'Slide', ['U'], () => escolherFerramenta('slide')],
     ['ferramenta.taxa', 'Ferramentas', 'Velocidade pela duração', ['R'], () => escolherFerramenta('taxa')],
     ['ferramenta.navalha', 'Ferramentas', 'Navalha', ['C'], () => escolherFerramenta('navalha')],
+    ['salvarQuadro', 'App', 'Salvar o quadro do cursor como imagem', ['Ctrl+Shift+E'], () => salvarQuadroAtual()],
     ['atalhos', 'App', 'Atalhos de teclado', ['Ctrl+Alt+K'], () => abrirAtalhos()],
   ];
   // Valem com o mouse sobre a janela de Origem (têm prioridade sobre os da timeline ali). Esc fecha, sempre.
@@ -2890,6 +3958,7 @@ const TL = (() => {
     ['#tl-desfazer', 'desfazer', 'Desfazer'],
     ['#tl-refazer', 'refazer', 'Refazer'],
     ['#tl-tocar', 'tocar', 'Tocar / pausar'],
+    ['#tl-quadro', 'salvarQuadro', 'Salvar o quadro do cursor como imagem (PNG)'],
   ];
   function atualizarDicas() {
     for (const [sel, id, base] of DICAS) {
@@ -3174,9 +4243,27 @@ const TL = (() => {
     pasta.textContent = '+ Importar pasta';
     pasta.title = 'Importa os materiais da pasta e das subpastas';
     pasta.onclick = async () => adicionarAoProjeto(await api.escolherPasta());
+    // Blocos (miniaturas) ou lista (uma linha por arquivo); a escolha fica guardada neste computador.
+    let vista = 'blocos';
+    try {
+      vista = localStorage.getItem('materiais-vista') === 'lista' ? 'lista' : 'blocos';
+    } catch {}
+    box.classList.toggle('lista', vista === 'lista');
+    const modo = document.createElement('button');
+    modo.className = 'materiais-modo';
+    modo.textContent = vista === 'lista' ? '▦' : '☰';
+    modo.title = vista === 'lista' ? 'Mostrar em blocos' : 'Mostrar em lista';
+    modo.onclick = () => {
+      try {
+        localStorage.setItem('materiais-vista', vista === 'lista' ? 'blocos' : 'lista');
+      } catch {}
+      const rolagem = box.scrollTop;
+      desenharMateriais();
+      box.scrollTop = rolagem;
+    };
     const botoes = document.createElement('div');
     botoes.className = 'materiais-botoes';
-    botoes.append(importar, pasta);
+    botoes.append(importar, pasta, modo);
     box.append(botoes);
     desenharProjeto();
     const cartao = (m) => {
@@ -3207,6 +4294,19 @@ const TL = (() => {
         substituirMaterial(m);
       };
       card.append(mini, nome, info, trocar);
+      if (s.midia[m.arquivo]?.offline) {
+        card.classList.add('offline');
+        info.textContent = 'Offline: o arquivo sumiu';
+        const religar = document.createElement('button');
+        religar.className = 'material-religar';
+        religar.textContent = 'Religar…';
+        religar.title = 'Escolher o arquivo certo no disco';
+        religar.onclick = (e) => {
+          e.stopPropagation();
+          religarArquivo(m.arquivo);
+        };
+        card.append(religar);
+      }
       card.addEventListener('dragstart', (e) => {
         s.arrastando = m;
         e.dataTransfer.effectAllowed = 'copy';
@@ -3349,19 +4449,33 @@ const TL = (() => {
       vazio.textContent = 'Nenhuma fala encontrada no áudio da timeline.';
       lista.append(vazio);
     }
+    // Cada palavra é um span com o índice dela em r.palavras: dá para clicar, selecionar e cortar pelo texto.
+    let k = 0;
     for (const seg of r.segmentos) {
       const linha = document.createElement('div');
       linha.className = 'tt-linha';
-      linha.title = `${seg.arquivo} — clique para ir a este ponto`;
+      linha.title = seg.arquivo ?? '';
       const tempo = document.createElement('span');
       tempo.className = 'tt-tempo';
       tempo.textContent = formatarTempo(seg.inicio);
+      tempo.onclick = () => irPara(seg.inicio);
       const texto = document.createElement('span');
-      texto.textContent = seg.texto;
+      while (k < r.palavras.length && r.palavras[k].inicio < seg.fim - 0.001) {
+        const w = document.createElement('span');
+        w.className = 'tt-palavra';
+        w.dataset.i = k;
+        w.textContent = r.palavras[k].texto;
+        texto.append(w, ' ');
+        k++;
+      }
+      if (!texto.childNodes.length) texto.textContent = seg.texto;
       linha.append(tempo, texto);
-      linha.onclick = () => irPara(seg.inicio);
       lista.append(linha);
     }
+    s.ttSel = null;
+    s.ttSugestoes = null;
+    qs('#tt-sugestoes').hidden = true;
+    pintarSelecaoTexto();
     qs('#tt-legendas').disabled = !r.palavras.length;
     qs('#tt-copiar').disabled = !r.segmentos.length;
     qs('#tt-resumo').textContent = (r.so ? `Só ${r.so.length} clipe${r.so.length === 1 ? '' : 's'} · ` : '') + `${r.segmentos.length} trechos · ${r.palavras.length} palavras · ${r.arquivos.length} arquivo${r.arquivos.length === 1 ? '' : 's'} com som`;
@@ -3369,9 +4483,198 @@ const TL = (() => {
     qs('#tt-corpo').dataset.estado = 'pronto';
   }
 
+  // ---------- edição pelo texto (dentro da janela de transcrição) ----------
+
+  function pintarSelecaoTexto() {
+    const sel = s.ttSel;
+    const marcadas = new Set((s.ttSugestoes ?? []).filter((x) => x.marcada).flatMap((x) => x.indices));
+    for (const w of qs('#tt-lista').querySelectorAll('.tt-palavra')) {
+      const i = Number(w.dataset.i);
+      w.classList.toggle('sel', !!sel && i >= sel[0] && i <= sel[1]);
+      w.classList.toggle('sug', marcadas.has(i));
+    }
+    qs('#tt-cortar').disabled = s.bloqueada || !sel;
+  }
+
+  // Palavra que está tocando no cursor da timeline.
+  function marcarPalavraAtual() {
+    const r = s.transcricaoTimeline;
+    if (!r || !qs('#dlg-transcricao').open) return;
+    const i = r.palavras.findIndex((p) => s.tempo >= p.inicio && s.tempo < Math.max(p.fim, p.inicio + 0.05));
+    if (i === s.ttAtual) return;
+    qs(`#tt-lista .tt-palavra.atual`)?.classList.remove('atual');
+    s.ttAtual = i;
+    const el = i >= 0 && qs(`#tt-lista .tt-palavra[data-i="${i}"]`);
+    if (el) {
+      el.classList.add('atual');
+      if (s.tocando) el.scrollIntoView({ block: 'nearest' });
+    }
+  }
+
+  // Corta os trechos em todas as faixas destravadas e fecha os vãos, como "excluir e fechar o vão" em tudo.
+  // Um Ctrl+Z desfaz todos. Devolve os cortes como ficaram (no grid de quadros).
+  function cortarTrechos(cortes) {
+    const noGrid = EdicaoTexto.juntar(cortes.map((c) => ({ inicio: noQuadro(c.inicio), fim: noQuadro(c.fim) })).filter((c) => c.fim - c.inicio > 0.001));
+    if (!noGrid.length) return [];
+    alterar(() => {
+      for (const c of [...noGrid].reverse()) {
+        const tam = c.fim - c.inicio;
+        for (const tr of s.t.trilhas) {
+          if (tr.bloqueada) continue;
+          for (const p of [c.fim, c.inicio]) for (const i of [...tr.itens]) if (i.inicio < p - 0.001 && i.inicio + i.duracao > p + 0.001) dividirItem(i, tr, p);
+          const fora = tr.itens.filter((i) => i.inicio >= c.inicio - 0.001 && i.inicio + i.duracao <= c.fim + 0.001);
+          for (const i of fora) {
+            tr.itens.splice(tr.itens.indexOf(i), 1);
+            if (tr.transicoes) tr.transicoes = tr.transicoes.filter((x) => x.de !== i.id && x.para !== i.id);
+          }
+          if (tr.transicoes && !tr.transicoes.length) delete tr.transicoes;
+          for (const i of tr.itens) if (i.inicio >= c.fim - 0.001) i.inicio = arredondar(i.inicio - tam);
+        }
+        if (s.t.marcadores) {
+          s.t.marcadores = s.t.marcadores.filter((m) => m.tempo < c.inicio || m.tempo >= c.fim);
+          for (const m of s.t.marcadores) if (m.tempo >= c.fim) m.tempo = arredondar(m.tempo - tam);
+        }
+      }
+      s.sel = null;
+      s.selecao = new Set();
+    });
+    return noGrid;
+  }
+
+  // Depois do corte, a transcrição da janela anda junto (sem transcrever de novo).
+  function aplicarCortesDoTexto(cortes) {
+    if (s.bloqueada || !cortes.length) return;
+    const feitos = cortarTrechos(cortes);
+    if (!feitos.length) return;
+    const r = s.transcricaoTimeline;
+    // Cada palavra leva o trecho (segmento) a que pertence; os trechos são refeitos com as que sobraram.
+    let n = 0;
+    const comTrecho = r.palavras.map((p) => {
+      while (n < r.segmentos.length - 1 && p.inicio >= r.segmentos[n].fim - 0.001) n++;
+      return { ...p, trecho: n };
+    });
+    const palavras = EdicaoTexto.ajustarPalavras(comTrecho, feitos);
+    const segmentos = r.segmentos
+      .map((seg, k) => {
+        const d = palavras.filter((p) => p.trecho === k);
+        return d.length ? { ...seg, inicio: d[0].inicio, fim: d.at(-1).fim, texto: d.map((p) => p.texto).join(' ') } : null;
+      })
+      .filter(Boolean);
+    const total = feitos.reduce((a, c) => a + c.fim - c.inicio, 0);
+    desenharTranscricaoTimeline({ ...r, palavras, segmentos, desatualizada: false });
+    avisar(`${feitos.length} ${feitos.length === 1 ? 'corte feito' : 'cortes feitos'} pelo texto (${total.toFixed(1)} s a menos). Ctrl+Z desfaz.`);
+  }
+
+  function desenharSugestoes() {
+    const box = qs('#tt-sugestoes');
+    const lista = s.ttSugestoes ?? [];
+    box.hidden = false;
+    box.replaceChildren();
+    if (!lista.length) {
+      box.textContent = 'Nenhum vício ou repetição encontrado.';
+      return;
+    }
+    const r = s.transcricaoTimeline;
+    for (const sug of lista) {
+      const l = document.createElement('label');
+      const c = document.createElement('input');
+      c.type = 'checkbox';
+      c.checked = sug.marcada;
+      c.onchange = () => {
+        sug.marcada = c.checked;
+        pintarSelecaoTexto();
+        contar();
+      };
+      const t = document.createElement('a');
+      t.textContent = formatarTempo(r.palavras[sug.indices[0]].inicio);
+      t.onclick = (e) => {
+        e.preventDefault();
+        irPara(r.palavras[sug.indices[0]].inicio);
+      };
+      l.append(c, t, ` ${sug.tipo === 'repeticao' ? 'Repetição' : 'Vício'}: “${sug.texto}”`);
+      box.append(l);
+    }
+    const aplicar = document.createElement('button');
+    aplicar.className = 'primario';
+    const contar = () => {
+      const n = lista.filter((x) => x.marcada).length;
+      aplicar.textContent = `Aplicar ${n} ${n === 1 ? 'corte' : 'cortes'}`;
+      aplicar.disabled = !n || s.bloqueada;
+    };
+    contar();
+    aplicar.onclick = () => {
+      const indices = lista.filter((x) => x.marcada).flatMap((x) => x.indices);
+      aplicarCortesDoTexto(EdicaoTexto.intervalosDosIndices(s.transcricaoTimeline.palavras, indices));
+    };
+    box.append(aplicar);
+  }
+
+  function ligarEdicaoPeloTexto() {
+    const lista = qs('#tt-lista');
+    let ancora = null;
+    let arrastou = false;
+    lista.addEventListener('pointerdown', (e) => {
+      const w = e.target.closest('.tt-palavra');
+      if (!w || e.button !== 0) return;
+      e.preventDefault();
+      const i = Number(w.dataset.i);
+      if (e.shiftKey && s.ttSel) {
+        s.ttSel = [Math.min(ancora ?? s.ttSel[0], i), Math.max(ancora ?? s.ttSel[0], i)];
+        pintarSelecaoTexto();
+        return;
+      }
+      ancora = i;
+      arrastou = false;
+      s.ttSel = [i, i];
+      pintarSelecaoTexto();
+      const mover = (ev) => {
+        const x = document.elementFromPoint(ev.clientX, ev.clientY)?.closest?.('.tt-palavra');
+        if (!x) return;
+        const j = Number(x.dataset.i);
+        if (j !== i) arrastou = true;
+        s.ttSel = [Math.min(ancora, j), Math.max(ancora, j)];
+        pintarSelecaoTexto();
+      };
+      const soltar = () => {
+        window.removeEventListener('pointermove', mover);
+        window.removeEventListener('pointerup', soltar);
+        if (!arrastou) irPara(s.transcricaoTimeline.palavras[i].inicio);
+      };
+      window.addEventListener('pointermove', mover);
+      window.addEventListener('pointerup', soltar);
+    });
+    qs('#tt-cortar').onclick = () => {
+      if (!s.ttSel) return;
+      const [i, j] = s.ttSel;
+      aplicarCortesDoTexto(EdicaoTexto.intervalosDosIndices(s.transcricaoTimeline.palavras, Array.from({ length: j - i + 1 }, (_, k) => i + k)));
+    };
+    qs('#tt-vicios').onclick = () => {
+      const r = s.transcricaoTimeline;
+      if (!r) return;
+      s.ttSugestoes = EdicaoTexto.detectarVicios(r.palavras).map((x) => ({ ...x, marcada: true }));
+      desenharSugestoes();
+      pintarSelecaoTexto();
+    };
+    // Delete/Backspace com palavras selecionadas e o mouse na janela corta, como apagar o texto.
+    // Fora dela, Delete continua excluindo os clipes selecionados.
+    window.addEventListener(
+      'keydown',
+      (e) => {
+        const dlg = qs('#dlg-transcricao');
+        if ((e.key === 'Delete' || e.key === 'Backspace') && s.ttSel && dlg.open && dlg.matches(':hover') && !e.target.closest?.('input, textarea, select')) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          qs('#tt-cortar').click();
+        }
+      },
+      true,
+    );
+  }
+
   async function abrirTranscricaoTimeline(refazer) {
     const dlg = qs('#dlg-transcricao');
-    if (!dlg.open) dlg.showModal();
+    // Sem modal: dá para tocar a timeline e ver a palavra falada enquanto edita pelo texto.
+    if (!dlg.open) dlg.show();
     const id = s.id;
     // Um áudio, um grupo (os clipes selecionados) ou tudo o que toca.
     const so = qs('#tt-alvo').value === 'selecao' ? [...s.ttSelecao].sort() : null;
@@ -3399,6 +4702,7 @@ const TL = (() => {
   });
 
   function ligarTranscricaoTimeline() {
+    ligarEdicaoPeloTexto();
     qs('#tl-transcrever').onclick = async () => {
       if (s.bloqueada) return;
       await salvarAgora();
@@ -3430,7 +4734,7 @@ const TL = (() => {
       guardarEstado();
       try {
         const resumo = await api.legendasTimeline({ id: s.id, opcoes: { daTimeline: true } });
-        s.t = await api.lerTimeline(s.id);
+        usarRaiz(await api.lerTimeline(s.id));
         s.sel = null;
         atualizarPrevia();
         desenhar();
@@ -3448,7 +4752,7 @@ const TL = (() => {
     guardarEstado();
     try {
       const resumo = await api.legendasTimeline({ id: s.id });
-      s.t = await api.lerTimeline(s.id);
+      usarRaiz(await api.lerTimeline(s.id));
       s.sel = null;
       atualizarPrevia();
       desenhar();
@@ -3487,15 +4791,21 @@ const TL = (() => {
     ['estilo.fonte', 'Fonte', 'fonte'], ['estilo.tamanho', 'Tamanho', 'num'], ['estilo.peso', 'Peso', ['400', '600', '800']],
     ['estilo.cor', 'Cor', 'cor'], ['estilo.contorno', 'Contorno', 'cor'], ['estilo.contornoLargura', 'Largura do contorno', 'num'],
     ['estilo.maiusculas', 'Maiúsculas', 'marca'],
+    // O render já desenhava estes (estiloTexto em TimelineVideo.tsx); só o Claude conseguia mexer.
+    ['estilo.alinhamento', 'Alinhamento', [['', 'Centro'], ['left', 'Esquerda'], ['right', 'Direita']]],
+    ['estilo.entrelinha', 'Entrelinha', 'num', 0.05, 1.15],
+    ['estilo.sombra', 'Sombra', [['', 'Sem sombra'], ['0 4px 14px rgba(0,0,0,0.6)', 'Suave'], ['0 6px 0 rgba(0,0,0,0.9)', 'Dura'], ['0 0 18px rgba(255,255,255,0.85)', 'Brilho']]],
+    ['estilo.fundo', 'Caixa de fundo', [['', 'Sem caixa'], ['rgba(0,0,0,0.55)', 'Preta translúcida'], ['#000000', 'Preta'], ['#ffffff', 'Branca'], ['#ffd400', 'Amarela']]],
   ];
   const CAMPOS = {
     video: [['corteInicio', 'Corte no arquivo', 'num', 0.1], ['velocidade', 'Velocidade', 'num', 0.1, 1], ['volume', 'Volume', 'faixa', 0], ['ajuste', 'Ajuste', ['cover', 'contain']], ...COMUNS_VISUAIS],
     imagem: [['ajuste', 'Ajuste', ['contain', 'cover']], ['largura', 'Largura (px)', 'num'], ...COMUNS_VISUAIS],
-    audio: [['corteInicio', 'Corte no arquivo', 'num', 0.1], ['volume', 'Volume', 'faixa', 1], ['fadeIn', 'Fade de entrada (s)', 'num', 0.1], ['fadeOut', 'Fade de saída (s)', 'num', 0.1]],
+    audio: [['corteInicio', 'Corte no arquivo', 'num', 0.1], ['volume', 'Volume', 'faixa', 1], ['fadeIn', 'Fade de entrada (s)', 'num', 0.1], ['fadeOut', 'Fade de saída (s)', 'num', 0.1], ['abaixar', 'Abaixar sob a voz', 'abaixar']],
     texto: [['texto', 'Texto', 'area'], ...ESTILO, ...COMUNS_VISUAIS],
-    legenda: [['texto', 'Texto', 'area'], ...ESTILO, ['estilo.corDestaque', 'Cor da palavra falada', 'cor'], ['x', 'Posição X', 'num'], ['y', 'Posição Y', 'num']],
+    legenda: [['texto', 'Texto', 'area'], ...ESTILO, ['estilo.corDestaque', 'Cor da palavra falada', 'cor'], ['estilo.destaque', 'Destaque da palavra', ['cor', 'fundo', 'escala']], ['estilo.caracteresPorLinha', 'Caracteres por linha', 'num', 1], ['estilo.maxLinhas', 'Máximo de linhas', ['1', '2']], ['x', 'Posição X', 'num'], ['y', 'Posição Y', 'num']],
     bloco: [['props', 'Propriedades (JSON)', 'json'], ...COMUNS_VISUAIS],
     ajuste: [],
+    aninhada: [['nome', 'Nome', 'area'], ['corteInicio', 'Corte dentro da aninhada', 'num', 0.1], ...COMUNS_VISUAIS],
   };
 
   // Liga-se o efeito pela marca; os campos só aparecem com ele ligado.
@@ -3528,10 +4838,22 @@ const TL = (() => {
       marca.onchange = () =>
         alterar(() => {
           item.efeitos ??= {};
-          if (marca.checked) item.efeitos[id] = campos ? Object.fromEntries(campos.map(([c, , , p]) => [c, p])) : true;
+          // Desligar guarda os valores e keyframes à parte (efeitosGuardados, que o render não lê); religar devolve
+          // tudo, como o fx do Premiere. Antes, desligar apagava o ajuste.
+          // shortcut: os keyframes guardados não acompanham aparar ou dividir o clipe com o efeito desligado; se isso
+          // incomodar, guardar os tempos relativos ao arquivo em vez de ao clipe.
+          const guardado = item.efeitosGuardados?.[id];
+          if (marca.checked && guardado) {
+            item.efeitos[id] = guardado.valor;
+            if (guardado.keyframes) Object.assign((item.keyframes ??= {}), guardado.keyframes);
+            delete item.efeitosGuardados[id];
+            if (!Object.keys(item.efeitosGuardados).length) delete item.efeitosGuardados;
+          } else if (marca.checked) item.efeitos[id] = campos ? Object.fromEntries(campos.map(([c, , , p]) => [c, p])) : true;
           else {
+            const keyframes = {};
+            for (const p of Object.keys(item.keyframes ?? {})) if (p.startsWith(`efeitos.${id}.`)) (keyframes[p] = item.keyframes[p]), delete item.keyframes[p];
+            (item.efeitosGuardados ??= {})[id] = { valor: item.efeitos[id], ...(Object.keys(keyframes).length ? { keyframes } : {}) };
             delete item.efeitos[id];
-            for (const p of Object.keys(item.keyframes ?? {})) if (p.startsWith(`efeitos.${id}.`)) delete item.keyframes[p];
             limparKeyframes(item);
           }
           if (!Object.keys(item.efeitos).length) delete item.efeitos;
@@ -3611,6 +4933,13 @@ const TL = (() => {
 
   const lerCampo = (item, caminho) => caminho.split('.').reduce((o, k) => o?.[k], item);
 
+  // Com vários itens selecionados, o painel mostra o principal e o que mudar vale para todos os que têm a mesma
+  // propriedade (como o Propriedades do Premiere com vários clipes). Texto, nome e JSON de efeito ficam só no principal.
+  function alvosDoCampo(item, caminho) {
+    if (s.selecao.size < 2 || !s.selecao.has(item.id) || /^(texto|nome|props|palavras)$/.test(caminho)) return [item];
+    return todosItens().filter((i) => s.selecao.has(i.id) && !travado(i) && (i === item || (CAMPOS[i.tipo] ?? []).some(([c]) => c === caminho)));
+  }
+
   function gravarCampo(item, caminho, valor) {
     const partes = caminho.split('.');
     const ultimo = partes.pop();
@@ -3656,7 +4985,7 @@ const TL = (() => {
       atualizarCamposKf();
       return;
     }
-    gravarCampo(item, caminho, valor);
+    for (const alvo of alvosDoCampo(item, caminho)) gravarCampo(alvo, caminho, valor);
     atualizarPrevia();
     salvarDepois();
     const rotulo = document.querySelector(`.tl-item[data-id="${item.id}"] .tl-rotulo`);
@@ -3752,18 +5081,35 @@ const TL = (() => {
         aoEditarCampo(item, caminho, Math.round(Math.max(0, Math.min(100, n))) / 100);
         return;
       }
+      // Música sob a voz: "" desliga; o número é o volume (0 a 1) enquanto alguém fala.
+      if (tipo === 'abaixar') return aoEditarCampo(item, caminho, bruto === '' ? '' : Number(bruto));
       const numerico = tipo === 'num' || caminho === 'estilo.peso';
       aoEditarCampo(item, caminho, numerico && bruto !== '' ? Number(bruto) : bruto === false ? '' : bruto);
     };
     if (tipo === 'fonte') {
       entrada = document.createElement('select');
       preencherFontes(entrada, atual);
+    } else if (tipo === 'abaixar') {
+      entrada = document.createElement('select');
+      const opcoes = [['', 'Não'], ['0.5', 'Para 50 %'], ['0.3', 'Para 30 %'], ['0.2', 'Para 20 %'], ['0.1', 'Para 10 %']];
+      if (atual != null && !opcoes.some(([v]) => Number(v) === atual && v !== '')) opcoes.push([String(atual), `Para ${Math.round(atual * 100)} %`]);
+      for (const [v, t] of opcoes) {
+        const op = document.createElement('option');
+        op.value = v;
+        op.textContent = t;
+        entrada.append(op);
+      }
+      entrada.value = atual == null ? '' : opcoes.find(([v]) => v !== '' && Number(v) === atual)[0];
+      rotulo.title = 'Enquanto a narração ou a fala do vídeo toca, este áudio desce para esse volume e volta depois (sons com menos de 1,5 s não contam).';
     } else if (Array.isArray(tipo)) {
       entrada = document.createElement('select');
-      for (const o of tipo) {
+      // Opção simples ('cover') ou par [valor, rótulo]. Um valor que o Claude pôs e não está na lista aparece como está.
+      const opcoes = tipo.map((o) => (Array.isArray(o) ? o : [o, o || 'Nenhuma']));
+      if (atual != null && atual !== '' && !opcoes.some(([v]) => v === String(atual))) opcoes.push([String(atual), 'Personalizado']);
+      for (const [v, t] of opcoes) {
         const op = document.createElement('option');
-        op.value = o;
-        op.textContent = o || 'Nenhuma';
+        op.value = v;
+        op.textContent = t;
         entrada.append(op);
       }
       entrada.value = atual ?? '';
@@ -3802,7 +5148,7 @@ const TL = (() => {
     });
     rotulo.append(entrada);
     if (ANIMAVEIS.has(caminho)) {
-      const padroes = { escala: 1, opacidade: 1, 'efeitos.cor.saturacao': 100, 'efeitos.vinheta.quantidade': -50 };
+      const padroes = { escala: 1, opacidade: 1, volume: 1, 'efeitos.cor.saturacao': 100, 'efeitos.vinheta.quantidade': -50 };
       rotulo.append(controlesKf(item, caminho, entrada, () => lerCampo(item, caminho) ?? padroes[caminho] ?? 0));
     }
     return rotulo;
@@ -3815,7 +5161,7 @@ const TL = (() => {
     ['Opacidade', ['opacidade', 'mesclagem']],
     ['Animação de entrada e saída', ['entrada', 'saida']],
     ['Remapeamento de tempo', ['velocidade', 'corteInicio']],
-    ['Áudio', ['volume', 'fadeIn', 'fadeOut']],
+    ['Áudio', ['volume', 'fadeIn', 'fadeOut', 'abaixar']],
   ];
 
   function apagarCampo(item, caminho) {
@@ -3864,11 +5210,13 @@ const TL = (() => {
     const d = cabecalhoGrupo(nome, true, () =>
       alterar(() => {
         for (const [c] of campos) {
-          if (c === 'texto' || c === 'props') continue;
-          apagarCampo(item, c);
-          if (item.keyframes) delete item.keyframes[c];
+          if (c === 'texto' || c === 'props' || c === 'nome') continue;
+          for (const alvo of alvosDoCampo(item, c)) {
+            apagarCampo(alvo, c);
+            if (alvo.keyframes) delete alvo.keyframes[c];
+            limparKeyframes(alvo);
+          }
         }
-        limparKeyframes(item);
       }),
     );
     const corpo = document.createElement('div');
@@ -3912,7 +5260,7 @@ const TL = (() => {
   }
 
   const numeroBr = (n, casas) => n.toLocaleString('pt-BR', { minimumFractionDigits: casas, maximumFractionDigits: casas, useGrouping: false });
-  const lerNumero = (txt) => Number(String(txt).trim().replace(/\s|%|°|s$/g, '').replace(',', '.'));
+  const lerNumero = (txt) => Number(String(txt).trim().replace(/\s|%|°|dB$|s$/gi, '').replace(',', '.'));
 
   // paraTela/deTela convertem entre o valor guardado e o mostrado; arraste é quanto muda por pixel.
   function formatoDe(caminho, tipo, passo) {
@@ -3923,6 +5271,15 @@ const TL = (() => {
     if (caminho === 'escala') return { paraTela: (v) => v * 100, deTela: (n) => Math.max(0, Math.round(n * 10) / 1000), casas: 1, unidade: '', arraste: 0.5 };
     if (caminho === 'velocidade') return { paraTela: (v) => v * 100, deTela: (n) => Math.max(0.05, Math.round(n * 10) / 1000), casas: 1, unidade: ' %', arraste: 0.5 };
     if (caminho === 'rotacao') return { paraTela: (v) => v, deTela: (n) => Math.round(n * 10) / 10, casas: 1, unidade: '°', arraste: 0.5 };
+    // Volume em dB, como no Premiere: 0 dB é o som como veio (volume 1), negativo abaixa, positivo aumenta até +15 dB.
+    // Guardado continua o ganho linear (10^(dB/20)); -60 dB ou menos vira mudo.
+    if (caminho === 'volume') {
+      return {
+        paraTela: (v) => (v > 0.001 ? 20 * Math.log10(v) : -60),
+        deTela: (n) => (n <= -60 ? 0 : Math.round(Math.pow(10, Math.min(15, n) / 20) * 10000) / 10000),
+        casas: 1, unidade: ' dB', arraste: 0.1,
+      };
+    }
     if (tipo === 'faixa') return { paraTela: (v) => v * 100, deTela: (n) => Math.max(0, Math.min(1, Math.round(n * 10) / 1000)), casas: 1, unidade: ' %', arraste: 0.5 };
     if (/^(corteInicio|fadeIn|fadeOut)$/.test(caminho)) return { paraTela: (v) => v, deTela: (n) => Math.max(0, Math.round(n * 100) / 100), casas: 2, unidade: ' s', arraste: 0.01 };
     const p = passo ?? 1;
@@ -4127,10 +5484,12 @@ const TL = (() => {
     redefinir.onclick = () =>
       alterar(() => {
         for (const [c] of defs) {
-          apagarCampo(item, c);
-          if (item.keyframes) delete item.keyframes[c];
+          for (const alvo of alvosDoCampo(item, c)) {
+            apagarCampo(alvo, c);
+            if (alvo.keyframes) delete alvo.keyframes[c];
+            limparKeyframes(alvo);
+          }
         }
-        limparKeyframes(item);
       });
     linha.append(redefinir);
     return linha;
@@ -4157,19 +5516,21 @@ const TL = (() => {
     box.innerHTML = '';
     box.dataset.item = String(s.sel);
     s.camposKf = [];
-    if (s.selecao.size > 1) {
-      box.dataset.item = 'varios';
-      box.innerHTML = '<h4>' + s.selecao.size + ' itens selecionados</h4><dl class="tl-atalhos"><dt>Arrastar</dt><dd>move todos juntos</dd><dt>Ctrl+C / X / V</dt><dd>copiar, recortar, colar no cursor</dd><dt>Del</dt><dd>excluir todos</dd><dt>Ctrl+clique</dt><dd>liga ou desliga um item</dd><dt>Ctrl+A</dt><dd>seleciona tudo</dd></dl>';
-      return;
-    }
     const item = itemSel();
+    if (s.selecao.size > 1 && item) {
+      // Vários selecionados: mostra o principal; o que mudar vale para todos (ver alvosDoCampo).
+      const aviso = document.createElement('div');
+      aviso.className = 'pr-varios';
+      aviso.textContent = `${s.selecao.size} itens selecionados. Os valores são os de "${rotuloItem(item)}"; o que você mudar aqui vale para todos que têm a propriedade.`;
+      box.append(aviso);
+    }
     if (!item) {
       box.innerHTML = '<h4>Atalhos</h4>';
       box.append(listaDeAtalhos());
       return;
     }
     const titulo = document.createElement('h4');
-    titulo.textContent = { video: 'Vídeo', imagem: 'Imagem', audio: 'Áudio', texto: 'Texto', legenda: 'Legenda', bloco: `Efeito: ${item.componente}`, ajuste: 'Camada de ajuste' }[item.tipo];
+    titulo.textContent = { video: 'Vídeo', imagem: 'Imagem', audio: 'Áudio', texto: 'Texto', legenda: 'Legenda', bloco: `Efeito: ${item.componente}`, ajuste: 'Camada de ajuste', aninhada: 'Sequência aninhada' }[item.tipo];
     if (item.tipo === 'ajuste') {
       const dica = document.createElement('div');
       dica.className = 'tl-inspetor-tempo';
@@ -4213,7 +5574,34 @@ const TL = (() => {
             i.y = item.y;
           }
         });
-      box.append(b);
+      // Refaz os blocos da faixa com os limites deste: caracteres por linha × linhas por bloco.
+      const redividir = document.createElement('button');
+      redividir.textContent = 'Redividir a faixa com estes limites';
+      redividir.title = 'Gera de novo as legendas da transcrição com o estilo, a posição e os limites desta legenda';
+      redividir.disabled = s.bloqueada || !item.estilo?.caracteresPorLinha;
+      redividir.onclick = async () => {
+        const e = item.estilo ?? {};
+        const opcoes = { maxCaracteres: e.caracteresPorLinha * (Number(e.maxLinhas) || 2), maxPalavras: 12, estilo: clonar(e), x: item.x, y: item.y };
+        await salvarAgora();
+        guardarEstado();
+        try {
+          let resumo;
+          try {
+            resumo = await api.legendasTimeline({ id: s.id, opcoes });
+          } catch {
+            resumo = await api.legendasTimeline({ id: s.id, opcoes: { ...opcoes, daTimeline: true } });
+          }
+          usarRaiz(await api.lerTimeline(s.id));
+          s.sel = null;
+          atualizarPrevia();
+          desenhar();
+          avisar(resumo);
+        } catch (err) {
+          s.desfazer.pop();
+          avisar(err.message.split('\n').at(-1).replace(/^Error: /, ''));
+        }
+      };
+      box.append(b, redividir);
     }
   }
 
@@ -4291,7 +5679,7 @@ const TL = (() => {
   }
 
   // Transição de entrada: a mesma regra do inspetor (encosta no anterior, se houver; alinha onde houver sobra).
-  function aplicarTransicaoEntrada(ids, tipo, duracao = s.trDuracao ?? 0.5, direcao = s.trDirecao ?? 'esq') {
+  function aplicarTransicaoEntrada(ids, tipo, duracao = s.trDuracao ?? (Number(localStorage.getItem('movai.trDuracao')) || 0.5), direcao = s.trDirecao ?? 'esq') {
     if (tipo) s.trUltima = tipo;
     const alvos = itensAlvo(ids).filter((i) => !ehAudio(trilhaDe(i.id)) && i.tipo !== 'ajuste');
     if (!alvos.length) return;
@@ -4367,10 +5755,14 @@ const TL = (() => {
   async function carregarLuts() {
     const id = s.id;
     try {
-      const luts = await api.listarLuts(id);
-      if (s.id === id) s.luts = luts;
+      const [luts, bib] = await Promise.all([api.listarLuts(id), api.bibliotecaLuts?.() ?? []]);
+      if (s.id === id) {
+        s.luts = luts;
+        s.lutsBib = bib;
+      }
     } catch {
       s.luts = [];
+      s.lutsBib = [];
     }
   }
 
@@ -4381,21 +5773,50 @@ const TL = (() => {
     rotulo.textContent = 'LUT';
     const sel = document.createElement('select');
     const atual = item.efeitos?.cor?.lut ?? '';
-    for (const [v, t] of [['', 'Nenhuma'], ...(s.luts ?? []).map((n) => [n, n.replace(/\.cube$/i, '')])]) sel.append(new Option(t, v));
-    if (atual && !(s.luts ?? []).includes(atual)) sel.append(new Option(`${atual} (não encontrada)`, atual));
+    const semExt = (n) => n.replace(/\.cube$/i, '');
+    sel.append(new Option('Nenhuma', ''));
+    // Do projeto primeiro; da biblioteca, por categoria (as que já estão no projeto não repetem).
+    const doProjeto = document.createElement('optgroup');
+    doProjeto.label = 'Neste projeto';
+    for (const n of s.luts ?? []) doProjeto.append(new Option(semExt(n), n));
+    if (atual && !(s.luts ?? []).includes(atual)) doProjeto.append(new Option(`${semExt(atual)} (não encontrada)`, atual));
+    if (doProjeto.children.length) sel.append(doProjeto);
+    const grupos = new Map();
+    for (const l of s.lutsBib ?? []) {
+      if ((s.luts ?? []).includes(l.nome)) continue;
+      if (!grupos.has(l.categoria)) {
+        const g = document.createElement('optgroup');
+        g.label = `Biblioteca: ${l.categoria}`;
+        grupos.set(l.categoria, g);
+      }
+      grupos.get(l.categoria).append(new Option(semExt(l.nome), 'bib:' + JSON.stringify([l.categoria, l.nome])));
+    }
+    sel.append(...grupos.values());
     sel.value = atual;
-    sel.onchange = () =>
+    sel.onchange = async () => {
+      let valor = sel.value;
+      if (valor.startsWith('bib:')) {
+        const [categoria, nome] = JSON.parse(valor.slice(4));
+        try {
+          valor = await api.usarLut({ id: s.id, categoria, nome });
+          await carregarLuts();
+        } catch (e) {
+          sel.value = atual;
+          return avisar('LUT: ' + e.message.split('\n').at(-1).replace(/^Error: /, ''));
+        }
+      }
       alterar(() => {
-        if (sel.value) item.efeitos.cor.lut = sel.value;
+        if (valor) item.efeitos.cor.lut = valor;
         else {
           delete item.efeitos.cor.lut;
           delete item.efeitos.cor.lutIntensidade;
         }
       });
+    };
     rotulo.append(sel);
     const carregar = document.createElement('button');
     carregar.textContent = 'Carregar LUT…';
-    carregar.title = 'Copia um arquivo .cube para os materiais do projeto';
+    carregar.title = 'Copia um arquivo .cube para os materiais do projeto e para a biblioteca de LUTs';
     carregar.disabled = s.bloqueada;
     carregar.onclick = async () => {
       try {
@@ -4410,7 +5831,11 @@ const TL = (() => {
         avisar('LUT: ' + e.message.split('\n').at(-1).replace(/^Error: /, ''));
       }
     };
-    caixa.append(rotulo, carregar);
+    const bib = document.createElement('button');
+    bib.textContent = 'Biblioteca…';
+    bib.title = 'Abre a pasta da biblioteca de LUTs. Toda LUT carregada vai para lá e aparece em qualquer projeto; subpastas viram categorias (ex.: Estética Automotiva, iPhone SDR).';
+    bib.onclick = () => api.abrirBibliotecaLuts?.();
+    caixa.append(rotulo, carregar, bib);
     if (atual) caixa.append(criarCampo(item, ['efeitos.cor.lutIntensidade', 'Intensidade da LUT (%)', 'num', 1, 100]));
     return caixa;
   }
@@ -4475,6 +5900,11 @@ const TL = (() => {
     const presets = PRESETS_LUMETRI.filter(([n]) => casa(n)).map(([n]) =>
       entradaDeEfeito(n, { tipo: 'preset', id: n }, () => (s.selecao.size ? aplicarPreset(selecionados(), n) : semSelecao())),
     );
+    const meus = estilosSalvos().filter((e) => casa(e.nome)).map((e) =>
+      entradaDeEfeito(e.nome, { tipo: 'estilo', id: e.nome }, () => (s.selecao.size ? aplicarEstilo(selecionados(), e.nome) : semSelecao()), 'Estilo salvo no Colar atributos (Ctrl+Alt+V). Arraste para um clipe ou clique duas vezes para aplicar aos selecionados'),
+    );
+    const p0 = pasta('Meus estilos', meus);
+    if (p0) box.append(p0);
     const p1 = pasta('Predefinições Lumetri', presets, false);
     if (p1) box.append(p1);
     const subpastas = CATALOGO_EFEITOS.map(([sub, lista]) =>
@@ -4509,6 +5939,7 @@ const TL = (() => {
       const clipe = e.target.closest('.tl-item');
       const it = clipe && todosItens().find((i) => i.id === clipe.dataset.id);
       if (!it) return null;
+      if (p.tipo === 'estilo') return { el: clipe, it };
       if (p.tipo === 'transicao' ? ehAudio(trilhaDe(it.id)) || it.tipo === 'ajuste' : !efeitoCabe(it, p.tipo === 'preset' ? 'cor' : p.id)) return null;
       return { el: clipe, it };
     };
@@ -4535,6 +5966,7 @@ const TL = (() => {
       if (p.tipo === 'efeito') aplicarEfeito(ids, p.id);
       else if (p.tipo === 'preset') aplicarPreset(ids, p.id);
       else if (p.tipo === 'transicao') aplicarTransicaoEntrada(ids, p.id);
+      else if (p.tipo === 'estilo') aplicarEstilo(ids, p.id);
       if (!s.selecao.has(alvo.it.id)) selecionar(alvo.it.id);
     });
   }
@@ -4586,6 +6018,25 @@ const TL = (() => {
           sub.classList.remove('para-esquerda');
           const r2 = li.getBoundingClientRect();
           if (r2.right + 220 > window.innerWidth) sub.classList.add('para-esquerda');
+          // E sobe o que for preciso para não passar do fim da janela (lista longa, como a de velocidades).
+          sub.style.top = '';
+          sub.style.maxHeight = '';
+          sub.style.overflowY = '';
+          requestAnimationFrame(() => {
+            const rs = sub.getBoundingClientRect();
+            if (!rs.height) return;
+            const margem = 6;
+            const alturaMax = window.innerHeight - margem * 2;
+            if (rs.height > alturaMax) {
+              sub.style.maxHeight = alturaMax + 'px';
+              sub.style.overflowY = 'auto';
+            }
+            const altura = Math.min(rs.height, alturaMax);
+            // Topo em relação ao item: o normal (-5) ou o que faz o fim caber, sem passar do topo da janela.
+            const topoItem = li.getBoundingClientRect().top;
+            const topo = Math.max(margem, Math.min(topoItem - 5, window.innerHeight - margem - altura));
+            sub.style.top = `${topo - topoItem}px`;
+          });
         });
       } else if (!e.desativado && e.acao) {
         li.addEventListener('click', () => {
@@ -4615,6 +6066,19 @@ const TL = (() => {
     });
   }
 
+  // Mídia offline: o arquivo sumiu de assets/. Escolhido o certo, a mídia e a prévia são refeitas.
+  async function religarArquivo(arquivo) {
+    if (!(await api.religarMaterial({ id: s.id, arquivo }))) return;
+    delete s.midia[arquivo];
+    s.midiaPedida.delete(arquivo);
+    await carregarMidia();
+    s.versaoPrevia = null;
+    await montarPrevia();
+    desenhar();
+    desenharMateriais();
+    avisar(`"${arquivo}" religado.`);
+  }
+
   function menuDoItem(e, item) {
     e.preventDefault();
     e.stopPropagation();
@@ -4641,8 +6105,24 @@ const TL = (() => {
       { rotulo: 'Excluir e fechar o vão', atalho: teclaDe('excluirFechar'), acao: () => excluir(true), desativado: travada },
       'sep',
       { rotulo: 'Dividir no cursor', atalho: teclaDe('dividir'), acao: dividir, desativado: travada || !noCursor },
+      alvos.length === 1 && alvos[0].tipo === 'video' && {
+        rotulo: 'Congelar quadro a partir do cursor',
+        acao: () => congelarQuadro(alvos[0]),
+        desativado: travada || !(s.tempo < alvos[0].inicio + alvos[0].duracao - 0.001),
+      },
+      alvos.length === 1 && s.midia[alvos[0].arquivo]?.offline && { rotulo: 'Religar arquivo offline…', acao: () => religarArquivo(alvos[0].arquivo) },
+      alvos.length === 1 && alvos[0].tipo === 'video' && { rotulo: alvos[0].reversoDe ? 'Desfazer reverso' : 'Reverter clipe', acao: () => reverterClipe(alvos[0]), desativado: travada },
+      alvos.length === 1 && alvos[0].tipo === 'video' && {
+        rotulo: 'Rampa de velocidade',
+        sub: Object.entries(Rampas.RAMPAS).map(([k, r]) => ({ rotulo: r.nome, acao: () => rampaDeVelocidade(alvos[0], k) })),
+        desativado: travada,
+      },
+      { rotulo: 'Pedir ao Claude só para este trecho…', acao: limitarAoTrecho },
       alvos.length > 1 && !vinculados && { rotulo: 'Vincular', acao: () => vincular(ids), desativado: travada },
       vinculados && { rotulo: 'Desvincular', acao: () => desvincular(ids), desativado: travada },
+      { rotulo: 'Aninhar (sequência aninhada)', atalho: teclaDe('aninhar'), acao: aninhar, desativado: travada || !visuais.length },
+      alvos.length === 1 && alvos[0].tipo === 'aninhada' && { rotulo: 'Abrir a sequência aninhada', acao: () => abrirAninhada(alvos[0]) },
+      alvos.length === 1 && alvos[0].tipo === 'aninhada' && { rotulo: 'Desaninhar', acao: () => desaninhar(alvos[0]), desativado: travada },
       'sep',
       visuais.length && { rotulo: 'Adicionar efeito', sub: menuEfeitos, desativado: travada },
       visuais.length && { rotulo: 'Predefinição Lumetri', sub: PRESETS_LUMETRI.map(([n]) => ({ rotulo: n, acao: () => aplicarPreset(ids, n) })), desativado: travada || !cabe('cor') },
@@ -4696,6 +6176,8 @@ const TL = (() => {
       { rotulo: `Nova faixa de ${nome} abaixo de ${codigoDe(trilha)}`, acao: criar('abaixo'), desativado: travada },
       { rotulo: audio ? 'Nova faixa de vídeo (no topo)' : 'Nova faixa de áudio (no fim)', acao: () => alterar(() => (audio ? novaFaixa('video', { acimaDeTudo: true }) : novaFaixa('audio'))), desativado: travada },
       'sep',
+      { rotulo: `Fechar os vãos de ${codigoDe(trilha)}`, acao: () => fecharVaos(trilha), desativado: travada || !vaosDe(trilha) },
+      { rotulo: `Renomear ${codigoDe(trilha)}`, acao: () => { const el = [...document.querySelectorAll('.tl-cab')].find((c) => c.querySelector('.tl-codigo')?.textContent === codigoDe(trilha))?.querySelector('.tl-nome'); if (el) renomearFaixa(trilha, el); }, desativado: travada },
       { rotulo: `Excluir a faixa ${codigoDe(trilha)}`, acao: () => excluirFaixa(trilha), desativado: travada || s.t.trilhas.filter((x) => ehAudio(x) === audio).length < 2 },
     ];
   }
@@ -4778,15 +6260,65 @@ const TL = (() => {
       avisar(avisos.length ? avisos.join(' ') : 'Edições do Filmcraft recebidas. Ctrl+Z desfaz.');
     });
 
+  // Ida e volta pelo Premiere (painel do MovAi aberto lá), para usar plugins dele como o FrameSpeed.
+  async function comPremiere(acao) {
+    if (s.bloqueada) return;
+    const botoes = [qs('#tl-pr-enviar'), qs('#tl-pr-trazer')];
+    botoes.forEach((b) => (b.disabled = true));
+    const tirarLog = api.aoLog((l) => avisar(l));
+    try {
+      await salvarAgora();
+      await acao();
+    } catch (e) {
+      avisar('Premiere: ' + e.message.split('\n').at(-1).replace(/^Error: /, ''));
+    } finally {
+      tirarLog();
+      botoes.forEach((b) => (b.disabled = false));
+    }
+  }
+
+  const enviarPremiere = () => comPremiere(async () => avisar('Premiere: ' + (await api.enviarPremiere(s.id))));
+
+  const trazerPremiere = () =>
+    comPremiere(async () => {
+      if (!confirm('Trazer a sequência aberta agora no Premiere? Ela vira uma timeline nova "(do Premiere)"; esta não muda.')) return;
+      const r = await api.trazerPremiere(s.id);
+      await abrirProjeto(r.id);
+      avisar(`Trazido de "${r.sequencia}".` + (r.avisos.length ? ' ' + r.avisos.join(' ') : ''));
+    });
+
+  async function mostrarBotoesPremiere() {
+    const ligado = !!(await api.premiereConectado().catch(() => false));
+    qs('#tl-pr-enviar').hidden = !ligado;
+    qs('#tl-pr-trazer').hidden = !ligado;
+  }
+
+  // J/K/L como no Premiere: repetir J ou L dobra a velocidade (até 4x); K pausa e volta ao normal.
+  let taxaShuttle = 0;
+  function shuttle(dir) {
+    const p = s.previa?.ref.current;
+    if (!p) return;
+    verPrevia();
+    taxaShuttle = dir === 0 ? 0 : Math.sign(taxaShuttle) === dir ? Math.max(-4, Math.min(4, taxaShuttle * 2)) : dir;
+    p.velocidade?.(taxaShuttle || 1);
+    if (taxaShuttle) p.tocar();
+    else p.pausar();
+  }
+
   function tocarOuPausar() {
     verPrevia();
+    taxaShuttle = 0;
+    s.previa?.ref.current?.velocidade?.(1);
     s.previa?.ref.current?.alternar();
   }
 
   function ligarControles() {
     qs('#tl-regua-linha').addEventListener('pointerdown', arrastarCursor);
+    tempoArrastavel(qs('#tl-tempo'), () => s.tempo, irPara);
     qs('#tl-tocar').onclick = tocarOuPausar;
     qs('#tl-inicio').onclick = () => irPara(0);
+    qs('#tl-quadro').onclick = salvarQuadroAtual;
+    qs('#tl-zonas').onclick = alternarZonas;
     qs('#tl-dividir').onclick = dividir;
     qs('#tl-excluir').onclick = () => excluir(false);
     qs('#tl-copiar').onclick = copiarSelecao;
@@ -4807,6 +6339,18 @@ const TL = (() => {
     qs('#tl-formato').onchange = (e) => mudarFormato(e.target.value);
     qs('#tl-fc-abrir').onclick = abrirFilmcraft;
     qs('#tl-fc-trazer').onclick = trazerFilmcraft;
+    qs('#tl-pr-enviar').onclick = enviarPremiere;
+    qs('#tl-pr-trazer').onclick = trazerPremiere;
+    // Cópia leve refeita depois de um corte novo (o processo principal faz e avisa).
+    api.aoProxyPronto?.(({ id, arquivo, caminho }) => {
+      if (id !== s.id) return;
+      if (s.midia[arquivo]) s.midia[arquivo].precisaProxy = false;
+      s.proxies = { ...s.proxies, [arquivo]: urlArquivo(caminho) };
+      s.previa?.ref.current?.atualizarProxies(s.proxies);
+      atualizarSeloProxy();
+    });
+    mostrarBotoesPremiere();
+    setInterval(mostrarBotoesPremiere, 5000);
     qs('#tl-ferramentas').querySelectorAll('button').forEach((b) => {
       b.onclick = () => escolherFerramenta(b.dataset.f);
     });
@@ -4854,14 +6398,19 @@ const TL = (() => {
     areaDeSoltar(qs('#tl'), adicionarArquivos);
     areaDeSoltar(qs('#materiais'), adicionarAoProjeto);
     qs('#seg-player').querySelectorAll('button').forEach((b) => {
-      b.onclick = () => (b.dataset.v === 'previa' ? verPrevia() : verRender());
+      b.onclick = () => {
+        if (window.HFP?.ativa()) return HFP.ver(b.dataset.v);
+        b.dataset.v === 'previa' ? verPrevia() : verRender();
+      };
     });
   }
 
   // ---------- ciclo de vida ----------
 
   const pausa = (ms) => new Promise((r) => setTimeout(r, ms));
-  const emOrdemNaTimeline = () => [...todosItens()].sort((a, b) => a.inicio - b.inicio).map((i) => i.arquivo).filter(Boolean);
+  // Inclui o que está dentro das sequências aninhadas (a prévia precisa das cópias leves delas também).
+  const itensProfundos = (trilhas = s.t.trilhas) => trilhas.flatMap((tr) => tr.itens.flatMap((i) => (i.tipo === 'aninhada' ? [i, ...itensProfundos(i.trilhas ?? [])] : [i])));
+  const emOrdemNaTimeline = () => [...itensProfundos()].sort((a, b) => a.inicio - b.inicio).map((i) => i.arquivo).filter(Boolean);
   // Trabalho de fundo espera a prévia parar de tocar, para ela não engasgar.
   const esperarPrevia = async (id) => {
     while (s.tocando && s.id === id) await pausa(500);
@@ -4870,7 +6419,7 @@ const TL = (() => {
   // O que está na timeline primeiro, depois o resto dos materiais, um por vez.
   async function carregarMidia() {
     const id = s.id;
-    const arquivos = [...new Set([...emOrdemNaTimeline(), ...s.materiais.map((m) => m.arquivo)])].filter((a) => !s.midia[a] && !s.midiaPedida.has(a));
+    const arquivos = [...new Set([...emOrdemNaTimeline(), ...s.materiais.map((m) => m.arquivo)])].filter((a) => !s.midiaPedida.has(a));
     for (const arquivo of arquivos) s.midiaPedida.add(arquivo);
     // Primeiro o que a timeline mostra (miniaturas e ondas), para todos os arquivos; só depois as capas e as folhas de
     // quadros dos cartões, que levam mais tempo. Assim a timeline não espera pelos extras de cada material.
@@ -4886,17 +6435,20 @@ const TL = (() => {
           s.proxies = { ...s.proxies, [arquivo]: urlArquivo(m.proxy) };
           s.previa?.ref.current?.atualizarProxies(s.proxies);
         }
+        // A cópia leve começa já: esperar as miniaturas de todos os materiais do projeto atrasava a prévia em minutos.
+        if (m.precisaProxy) gerarProxies(id);
       }
     }
     gerarProxies(id);
+    for (const arquivo of arquivos) if (s.midia[arquivo] && s.midia[arquivo].tipo !== 'video') s.midia[arquivo].completo = true;
     for (const arquivo of arquivos.filter((a) => s.midia[a]?.tipo === 'video')) {
       await esperarPrevia(id);
       if (s.id !== id) return;
       const m = await api.midiaTimeline({ id, arquivo, extras: true }).catch(() => null);
       if (s.id !== id) return;
       if (!m) continue;
-      s.midia[arquivo] = { ...s.midia[arquivo], ...m };
-      const mini = qs(`#materiais .material[data-arquivo="${CSS.escape(arquivo)}"] .material-mini`);
+      s.midia[arquivo] = { ...s.midia[arquivo], ...m, completo: true };
+      const mini =qs(`#materiais .material[data-arquivo="${CSS.escape(arquivo)}"] .material-mini`);
       const mat = materialDe(arquivo);
       if (mini && mat) pintarMini(mini, mat);
       // O som do vídeo numa faixa de áudio ganha a forma de onda.
@@ -4949,19 +6501,30 @@ const TL = (() => {
     }
   }
 
+  // Trocar de timeline não esconde nada: a tela de antes fica até a nova estar pronta (esconder #tl fazia o dock
+  // refazer o layout duas vezes, e a tela piscava e tremia).
   async function abrir(p) {
-    await fechar();
+    await fechar({ trocando: true });
+    // Timelines do mesmo projeto usam os mesmos materiais: miniaturas, ondas e pastas abertas continuam.
+    if (!p.projetoId || p.projetoId !== s.projetoId) {
+      s.midia = {};
+      s.pastasAbertas = new Set();
+    }
+    for (const m of Object.values(s.midia)) delete m.proxyFeito;
+    s.midiaPedida = new Set(Object.keys(s.midia).filter((a) => s.midia[a].completo));
     s.id = p.id;
     s.projetoId = p.projetoId ?? null;
+    s.nome = p.nome ?? null;
     s.selecao = new Set();
-    s.midia = {};
-    s.midiaPedida = new Set();
-    s.pastasAbertas = new Set();
     s.sel = null;
     s.desfazer = [];
     s.refazer = [];
     s.tempo = 0;
+    if (s.tocando) api.previaTocando?.(false);
     s.tocando = false;
+    s.raiz = null;
+    s.pilha = [];
+    s.temposPilha = [];
     s.t = await api.lerTimeline(p.id);
     if (s.id !== p.id) return;
     qs('#tl').hidden = false;
@@ -4982,9 +6545,17 @@ const TL = (() => {
     carregarMidia();
   }
 
-  async function fechar() {
+  async function fechar({ trocando = false } = {}) {
+    window.HFP?.fechar();
     fecharFonte();
     await salvarAgora();
+    if (trocando) {
+      // A prévia antiga continua na tela; montarPrevia troca pela nova sem deixar o quadro vazio.
+      guardarPreviaNaTela();
+      s.t = null;
+      s.id = null;
+      return;
+    }
     desmontarPrevia();
     s.t = null;
     s.id = null;
@@ -5016,10 +6587,15 @@ const TL = (() => {
     }
     if (s.id !== id) return;
     const duracaoAntes = duracaoTotal();
-    if (JSON.stringify(nova) !== JSON.stringify(s.t)) {
-      empilharDesfazer(JSON.stringify(s.t));
-      s.t = nova;
+    const desfeitos = aplicarTrava(raiz(), nova);
+    if (JSON.stringify(nova) !== JSON.stringify(raiz())) {
+      empilharDesfazer(foto());
+      usarRaiz(nova);
       if (!itemSel()) s.sel = null;
+      if (desfeitos) {
+        salvarDepois();
+        avisar(`${desfeitos} ${desfeitos === 1 ? 'mudança fora do trecho foi desfeita' : 'mudanças fora do trecho foram desfeitas'}: o pedido era só para o trecho selecionado.`);
+      }
     }
     await carregarMateriais();
     await montarPrevia();
@@ -5040,15 +6616,86 @@ const TL = (() => {
     return url ? { url, tempo: (item.corteInicio ?? 0) + dentro * (item.velocidade ?? 1) } : null;
   }
 
+  // ---------- pedir ao Claude só para um trecho ----------
+  // A seleção vira um limite: o pedido diz ao Claude o que ele pode mexer e, quando ele termina, o que mudou fora
+  // disso volta ao que era (recarregar). Vale para o próximo pedido do chat.
+  function limitarAoTrecho() {
+    const itens = todosItens().filter((i) => s.selecao.has(i.id));
+    if (!itens.length) return avisar('Selecione os clipes do trecho primeiro.');
+    s.restricao = { ids: new Set(itens.map((i) => i.id)), ini: Math.min(...itens.map((i) => i.inicio)), fim: Math.max(...itens.map((i) => i.inicio + i.duracao)) };
+    mostrarChipTrecho();
+    qs('#entrada-chat')?.focus();
+  }
+  function mostrarChipTrecho() {
+    const chip = qs('#chat-trecho');
+    if (!chip) return;
+    const r = s.restricao;
+    chip.hidden = !r;
+    if (r) chip.querySelector('span').textContent = `Só o trecho: ${r.ids.size} ${r.ids.size === 1 ? 'clipe' : 'clipes'}, ${formatarTempo(r.ini)} a ${formatarTempo(r.fim)}`;
+    chip.querySelector('button').onclick = () => {
+      s.restricao = null;
+      mostrarChipTrecho();
+    };
+  }
+  function textoRestricao() {
+    const r = s.restricao;
+    if (!r) return null;
+    return `PEDIDO SÓ PARA UM TRECHO: mude apenas os itens com id ${[...r.ids].map((x) => `"${x}"`).join(', ')} (de ${r.ini.toFixed(2)} s a ${r.fim.toFixed(2)} s). Não altere, mova nem apague nenhum outro item da timeline; itens novos só dentro desse intervalo. O app desfaz qualquer mudança fora disso.`;
+  }
+  // Chamado pelo chat ao enviar: a trava passa a valer para a resposta deste pedido.
+  function restricaoEnviada() {
+    if (s.restricao) s.restricao.enviada = true;
+  }
+  // Depois do Claude: o que mudou fora do trecho volta ao que era.
+  function aplicarTrava(antes, nova) {
+    const r = s.restricao;
+    if (!r?.enviada) return 0;
+    let desfeitos = 0;
+    const idsAntes = new Set();
+    for (const trA of antes.trilhas) {
+      const trN = nova.trilhas.find((x) => x.id === trA.id);
+      if (!trN) continue;
+      for (const item of trA.itens) {
+        idsAntes.add(item.id);
+        if (r.ids.has(item.id)) continue;
+        const n = trN.itens.findIndex((x) => x.id === item.id);
+        const igual = n >= 0 && JSON.stringify(trN.itens[n]) === JSON.stringify(item);
+        if (igual) continue;
+        // Mudou ou sumiu (ou foi para outra faixa): volta como era, na faixa de antes.
+        for (const tr of nova.trilhas) tr.itens = tr.itens.filter((x) => x.id !== item.id);
+        trN.itens.push(clonar(item));
+        desfeitos++;
+      }
+    }
+    for (const tr of nova.trilhas) {
+      const fora = tr.itens.filter((i) => !idsAntes.has(i.id) && (i.inicio < r.ini - 0.001 || i.inicio + i.duracao > r.fim + 0.001));
+      if (fora.length) {
+        tr.itens = tr.itens.filter((i) => !fora.includes(i));
+        desfeitos += fora.length;
+      }
+    }
+    for (const tr of nova.trilhas) tr.itens.sort((a, b) => a.inicio - b.inicio);
+    s.restricao = null;
+    mostrarChipTrecho();
+    return desfeitos;
+  }
+
   function contexto() {
     if (!s.t) return null;
     const item = itemSel();
     const partes = [`cursor em ${s.tempo.toFixed(2)} s de ${duracaoTotal().toFixed(2)} s`];
+    const limite = textoRestricao();
+    if (limite) partes.push(limite);
     if (item) partes.push(`item selecionado: id "${item.id}" (${item.tipo}${item.arquivo ? `, ${item.arquivo}` : ''}${item.texto ? `, "${item.texto}"` : ''}), de ${item.inicio.toFixed(2)} s a ${(item.inicio + item.duracao).toFixed(2)} s`);
     return partes.join('; ');
   }
 
   ligarControles();
 
-  return { abrirAtalhos, atualizarDicas, abrir, fechar, bloquear, recarregar, contexto, capa, salvarAgora, verRender, ativa: () => !!s.t, estado: s, irPara, dividir, excluir, adicionarTexto, gerarLegendas };
+  function verificarAntes() {
+    if (!s.t) return [];
+    return Verificar.verificar(raiz(), { offline: (a) => !!s.midia[a]?.offline, umQuadro: umQuadro() });
+  }
+
+  return { abrirMenu, verificar: verificarAntes, formatarTempo, restricaoEnviada, abrirAtalhos, atualizarDicas, abrir, fechar, bloquear, recarregar, contexto, capa, salvarAgora, verRender, ativa: () => !!s.t, estado: s, irPara, dividir, excluir, adicionarTexto, gerarLegendas };
 })();
